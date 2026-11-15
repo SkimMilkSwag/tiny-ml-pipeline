@@ -76,16 +76,126 @@ def roc_auc_score(y_true, y_prob):
     return float(concordant / (len(pos_scores) * len(neg_scores)))
 
 
+def multiclass_f1(y_true, y_pred, average="macro"):
+    """Multiclass F1: per-class binary F1 (the class as the positive class),
+    then averaged over classes that are present in ``y_true``.
+
+    Each class gets its own precision/recall from the confusion counts, and
+    classes the ground truth never contains are excluded so a one-sided
+    dataset isn't penalized for the classes it has no examples of. On a two-
+    class problem this is the macro average of class 0's and class 1's F1s —
+    note that differs from ``f1_score``, which reports only class 1's number.
+    ``average="weighted"`` scales each class's F1 by its support (the number
+    of samples with that true label) instead, which matters on imbalanced
+    multi-class data where macro gives an obscure class the same vote as a
+    dominant one.
+
+    Kept numpy-free like ``f1_score`` — works on any iterable of labels and
+    returns 0.0 when no class is ever correctly predicted.
+    """
+    classes = sorted(set(int(v) for v in y_true))
+    if not classes:
+        raise ValueError("multiclass_f1 needs at least one sample")
+    total = 0.0
+    weight_sum = 0.0
+    for c in classes:
+        tp = fp = fn = 0
+        support = 0
+        for t, p in zip(y_true, y_pred):
+            ti, pi = int(t), int(p)
+            if ti == c:
+                support += 1
+                if pi == c:
+                    tp += 1
+                else:
+                    fn += 1
+            elif pi == c:
+                fp += 1
+        precision = tp / (tp + fp) if (tp + fp) else 0.0
+        recall = tp / (tp + fn) if (tp + fn) else 0.0
+        f1 = (
+            2 * precision * recall / (precision + recall)
+            if precision + recall
+            else 0.0
+        )
+        if average == "weighted":
+            total += support * f1
+            weight_sum += support
+        else:
+            total += f1
+    value = total / weight_sum if average == "weighted" else total / len(classes)
+    return float(value)
+
+
+def softmax_auc(y_true, y_prob):
+    """Multiclass ROC-AUC as the macro-average of per-class one-vs-rest AUCs.
+
+    For each class ``c`` that is present in the ground truth, score every
+    sample's probability for ``c`` and compute the binary Mann-Whitney rank
+    statistic (ties count half) treating ``c`` as the positive class — i.e. how
+    often a random ``c`` sample outranks a random non-``c`` sample on the model's
+    softmax output for ``c``. Classes with no negative or no positive examples
+    are skipped (a one-sided class has no pairs to rank), and the per-class
+    AUCs are averaged over the remaining classes.
+
+    ``y_prob`` is a sequence of one probability row per sample (the model's
+    full softmax output, shape ``(n_samples, n_classes)``); the column order
+    must match the class ids 0..n_classes-1. Falls back to plain
+    ``roc_auc_score`` behaviour on a two-column input, so the binary pipeline
+    path scores identically whether it is called through this helper or not.
+    Runs in O(C * P * N) — fine for the test splits this pipeline evaluates;
+    a production system would sort and walk each class's curve instead.
+    """
+    rows = [np.asarray(row, dtype=float) for row in y_prob]
+    if not rows:
+        raise ValueError("softmax_auc needs at least one sample")
+    n_classes = len(rows[0])
+    classes = sorted(set(int(v) for v in y_true))
+    if any(c >= n_classes or c < 0 for c in classes):
+        raise ValueError(
+            f"softmax_auc got {n_classes} probability columns but a label "
+            f"outside that range ({max(classes)})"
+        )
+    aucs: list[float] = []
+    for c in classes:
+        labels = np.array([1 if int(t) == c else 0 for t in y_true])
+        scores = np.array([row[c] for row in rows])
+        pos = scores[labels == 1]
+        neg = scores[labels == 0]
+        if len(pos) == 0 or len(neg) == 0:
+            continue
+        concordant = 0.0
+        for p in pos:
+            for n in neg:
+                if p > n:
+                    concordant += 1.0
+                elif p == n:
+                    concordant += 0.5
+        aucs.append(float(concordant / (len(pos) * len(neg))))
+    if not aucs:
+        raise ValueError(
+            "softmax_auc needs at least one class with samples on both sides "
+            "(a class that is either all-true or never-true has no pairs to rank)"
+        )
+    return float(sum(aucs) / len(aucs))
+
+
 METRICS = {
     "accuracy": accuracy,
     "f1": f1_score,
     "roc_auc": roc_auc_score,
+    "multiclass_f1": multiclass_f1,
+    "softmax_auc": softmax_auc,
 }
 """Registry of evaluation metrics by name; ``run(metric=...)`` looks them up here.
 
-``accuracy`` and ``f1`` score hard predictions (0/1); ``roc_auc`` scores the
-model's continuous output (``decision_function`` / ``predict_proba``) so it does
-not depend on the 0.5 decision threshold.
+``accuracy`` and ``f1`` score binary hard predictions (0/1); ``roc_auc`` scores
+binary continuous output so it does not depend on the 0.5 decision threshold.
+``multiclass_f1`` and ``softmax_auc`` extend both to multi-class targets: F1 as
+macro-averaged one-vs-rest, AUC as macro-averaged per-class ranking of the
+model's full softmax row (every class's probability column is scored), which is
+why ``_model_scores`` hands them the whole probability matrix rather than the
+single positive-class column.
 """
 
 
@@ -151,6 +261,21 @@ def _model_scores(model, X):
     return model.decision_function(X)
 
 
+def _model_softmax(model, X):
+    """The model's full class-probability matrix (``predict_proba``) for the
+    multi-class metrics. ``softmax_auc`` needs every class's probability column
+    — not just the positive one — because its per-class one-vs-rest AUCs are
+    computed from the whole softmax row. Raises AttributeError if the model
+    exposes no probabilities (a calibrated decision-value-only model has no
+    meaningful multiclass ranking to report)."""
+    if not hasattr(model, "predict_proba"):
+        raise AttributeError(
+            f"{type(model).__name__} has no predict_proba; softmax_auc needs "
+            "class probabilities"
+        )
+    return model.predict_proba(X)
+
+
 def run(data=None, metric="accuracy", n_folds=3):
     """End-to-end: load data -> standardize -> train LR (grid-searched), RF, HGB.
 
@@ -204,12 +329,20 @@ def run(data=None, metric="accuracy", n_folds=3):
         """Score one model on the train/test splits with ``metric``.
 
         accuracy and f1 score hard predictions; roc_auc scores continuous model
-        output so it does not depend on the 0.5 decision threshold.
+        output so it does not depend on the 0.5 decision threshold. The
+        multi-class pair (multiclass_f1, softmax_auc) works on any number of
+        classes: F1 is macro-averaged one-vs-rest over hard predictions, and
+        AUC ranks the model's full softmax row per class.
         """
         if metric == "roc_auc":
             return (
                 round(METRICS[metric](ytr_, _model_scores(model, Xtr_)), 4),
                 round(METRICS[metric](yte_, _model_scores(model, Xte_)), 4),
+            )
+        if metric == "softmax_auc":
+            return (
+                round(METRICS[metric](ytr_, _model_softmax(model, Xtr_)), 4),
+                round(METRICS[metric](yte_, _model_softmax(model, Xte_)), 4),
             )
         return (
             round(METRICS[metric](ytr_, model.predict(Xtr_)), 4),
@@ -284,7 +417,10 @@ def run(data=None, metric="accuracy", n_folds=3):
         results[f"hist_gradient_boosting_test_{metric}"] = hgb_test
 
     # Confusion matrix on the test split for the logistic-regression baseline.
-    cm = confusion_matrix(yte, clf_lr.predict(Xte))
+    # Sized to the classes actually in use so multi-class targets (0/1/2 from a
+    # CSV) render as an n x n table instead of silently dropping class 2.
+    labels = tuple(sorted(set(int(v) for v in yte))) or (0, 1)
+    cm = confusion_matrix(yte, clf_lr.predict(Xte), labels=labels)
     results["confusion_matrix"] = cm
 
     # CV and save/load share the grid-search winner fitted above — no refit.
@@ -400,8 +536,8 @@ if __name__ == "__main__":
     parser.add_argument(
         "--data",
         default=None,
-        help="path to a CSV with numeric features and a 0/1 'label' column "
-        "(default: synthetic data)",
+        help="path to a CSV with numeric features and a 0/1 (or multi-class "
+        "0/1/2) 'label' column (default: synthetic data)",
     )
     parser.add_argument(
         "--metric",
@@ -441,7 +577,9 @@ if __name__ == "__main__":
         _, mean, std = standardize(Xtr)
         Xte = (Xte - mean) / std
         clf = load_best_model(args.predict)
-        if args.metric == "roc_auc":
+        if args.metric == "softmax_auc":
+            score = round(softmax_auc(yte, _model_softmax(clf, Xte)), 4)
+        elif args.metric == "roc_auc":
             score = round(roc_auc_score(yte, _model_scores(clf, Xte)), 4)
         else:
             score = round(METRICS[args.metric](yte, clf.predict(Xte)), 4)
