@@ -6,6 +6,8 @@ from pipeline.train import (
     f1_score,
     make_synthetic,
     roc_auc_score,
+    multiclass_f1,
+    softmax_auc,
     split,
     run,
     accuracy,
@@ -195,6 +197,169 @@ def test_load_csv_rejects_empty_file(tmp_path):
         load_csv(p)
 
 
+def test_load_csv_multi_class_labels(tmp_path):
+    # 0/1/2 must come through as ints in row order, not get squashed to 0/1
+    p = _write_csv(
+        tmp_path,
+        [
+            ["a", "label"],
+            ["0.1", "0"],
+            ["0.5", "1"],
+            ["0.9", "2"],
+            ["1.1", "2"],
+            ["1.3", "1"],
+        ],
+    )
+    X, y, names = load_csv(p)
+    assert y.tolist() == [0, 1, 2, 2, 1]
+    assert set(int(v) for v in y) == {0, 1, 2}
+    assert names == ("a",)
+
+
+def test_load_csv_rejects_half_integer_label(tmp_path):
+    import pytest
+
+    p = _write_csv(
+        tmp_path,
+        [
+            ["a", "label"],
+            ["1.0", "1.5"],
+        ],
+    )
+    with pytest.raises(ValueError):
+        load_csv(p)
+
+
+def test_load_csv_rejects_negative_label(tmp_path):
+    import pytest
+
+    p = _write_csv(
+        tmp_path,
+        [
+            ["a", "label"],
+            ["1.0", "-1"],
+        ],
+    )
+    with pytest.raises(ValueError):
+        load_csv(p)
+
+
+def test_multiclass_f1_perfect_predictions_is_one():
+    assert multiclass_f1([0, 1, 2, 0, 1], [0, 1, 2, 0, 1]) == 1.0
+
+
+def test_multiclass_f1_never_correct_is_zero():
+    # every prediction shifted by one: each class has support but tp = 0
+    assert multiclass_f1([0, 1, 2], [1, 2, 0]) == 0.0
+
+
+def test_multiclass_f1_macro_hand_computed():
+    # per-class F1 vs sklearn: class 0 perfect (1.0), class 1 P=R=1/2 -> 0.5,
+    # class 2 never predicted correctly but has false positives -> precision
+    # 0 => F1 0; macro = (1.0 + 0.5 + 0.0) / 3 = 0.4 (matches sklearn)
+    y_true = [0, 0, 1, 1, 2, 2]
+    y_pred = [0, 0, 1, 0, 1, 1]
+    assert abs(multiclass_f1(y_true, y_pred) - 0.4) < 1e-9
+
+
+def test_multiclass_f1_weighted_matches_sklearn_formula():
+    # cross-check against sklearn's own macro and weighted averages on a
+    # 4-vs-1 imbalanced target: my per-class confusion counts must reproduce
+    # both conventions exactly.
+    import pytest
+
+    if not _sklearn_available():
+        pytest.skip("scikit-learn not installed")
+    from sklearn.metrics import f1_score as _skf1
+
+    y_true = [0, 0, 0, 0, 1]
+    y_pred = [0, 0, 0, 0, 0]
+    assert (
+        abs(multiclass_f1(y_true, y_pred) - _skf1(y_true, y_pred, average="macro"))
+        < 1e-9
+    )
+    assert (
+        abs(
+            multiclass_f1(y_true, y_pred, average="weighted")
+            - _skf1(y_true, y_pred, average="weighted")
+        )
+        < 1e-9
+    )
+
+
+def test_multiclass_f1_on_binary_differs_from_single_class_f1():
+    # on two classes both present, multiclass_f1 is the MACRO of per-class F1s
+    # — class 0's and class 1's — not f1_score's single-positive-class number.
+    # Verified against sklearn's macro here rather than a hand-computed fraction.
+    import pytest
+
+    if not _sklearn_available():
+        pytest.skip("scikit-learn not installed")
+    from sklearn.metrics import f1_score as _skf1
+
+    y_true = [0, 0, 1, 1]
+    y_pred = [0, 1, 1, 1]
+    assert abs(f1_score(y_true, y_pred) - 0.8) < 1e-9
+    assert (
+        abs(multiclass_f1(y_true, y_pred) - _skf1(y_true, y_pred, average="macro"))
+        < 1e-9
+    )
+    # and it really is a different number than the single-class F1
+    assert abs(multiclass_f1(y_true, y_pred) - f1_score(y_true, y_pred)) > 0.05
+
+
+def test_multiclass_f1_skips_classes_absent_from_ground_truth():
+    # label 2 never appears in y_true: only classes 0 and 1 are averaged
+    assert multiclass_f1([0, 1, 0, 1], [0, 1, 0, 1]) == 1.0
+
+
+def test_multiclass_f1_rejects_empty_input():
+    import pytest
+
+    with pytest.raises(ValueError):
+        multiclass_f1([], [])
+
+
+def test_softmax_auc_perfect_separation_is_one():
+    # each class's own probability column is high for its members, low for
+    # everyone else: every one-vs-rest ranking is perfect
+    y_true = [0, 1, 2]
+    probs = [
+        [0.9, 0.05, 0.05],
+        [0.05, 0.9, 0.05],
+        [0.05, 0.05, 0.9],
+    ]
+    assert softmax_auc(y_true, probs) == 1.0
+
+
+def test_softmax_auc_random_probs_near_half():
+    # identical rows: every one-vs-rest comparison is a tie (half credit), so
+    # each per-class AUC is 0.5 and the macro average stays at 0.5
+    y_true = [0, 1, 2]
+    probs = [[0.34, 0.33, 0.33]] * 3
+    assert abs(softmax_auc(y_true, probs) - 0.5) < 1e-9
+
+
+def test_softmax_auc_matches_binary_roc_auc_on_two_classes():
+    # with two probability columns and binary labels, the macro average of
+    # per-class one-vs-rest AUCs must equal the hand-built pair of binary
+    # rank statistics: class 1 vs rest on column 1, class 0 vs rest on column 0
+    y_true = [0, 0, 1, 1]
+    probs = [[0.1, 0.9], [0.2, 0.8], [0.8, 0.2], [0.9, 0.1]]
+    expected = (
+        roc_auc_score(y_true, [row[1] for row in probs])  # class 1 vs rest
+        + roc_auc_score([1 - t for t in y_true], [row[0] for row in probs])
+    ) / 2  # class 0 as positive, scored on its own column
+    assert abs(softmax_auc(y_true, probs) - expected) < 1e-9
+
+
+def test_softmax_auc_rejects_label_beyond_columns():
+    import pytest
+
+    with pytest.raises(ValueError):
+        softmax_auc([0, 1, 2], [[0.5, 0.5]] * 3)
+
+
 def test_run_with_csv_data(tmp_path):
     if not _sklearn_available():
         import pytest
@@ -205,12 +370,56 @@ def test_run_with_csv_data(tmp_path):
         tmp_path,
         [
             ["x", "y", "label"],
-            *[["0.1", "0.2", "0"]] * 25 + [["3.9", "4.1", "1"]] * 25,
+            *[["0.1", "0.2", "0"]] * 25 + [[ "3.9", "4.1", "1"]] * 25,
         ],
     )
     result = run(data=str(p))
     assert result["test_acc"] > 0.85
     assert set(result["random_forest_feature_importances"].keys()) == {"x", "y"}
+
+
+def test_run_multi_class_csv_reports_softmax_metrics(tmp_path):
+    # three well-separated blobs as a 0/1/2 CSV: run() must train on it and,
+    # with the new metric names, report macro multiclass F1 and per-class
+    # softmax AUC for every model plus an n x n confusion matrix.
+    if not _sklearn_available():
+        import pytest
+        pytest.skip("scikit-learn not installed")
+    rows = [["x", "y", "label"]]
+    rows += [[f"{0.2 + i * 0.01}", "0.2", "0"] for i in range(30)]
+    rows += [[f"{3.8 + i * 0.01}", "0.2", "1"] for i in range(30)]
+    rows += [[f"{0.2 + i * 0.01}", f"{3.8 + i * 0.01}", "2"] for i in range(30)]
+    p = _write_csv(tmp_path, rows)
+
+    result = run(data=str(p), metric="softmax_auc")
+    assert result["metric"] == "softmax_auc"
+    for model in ("logreg", "random_forest", "hist_gradient_boosting"):
+        assert result[f"{model}_test_softmax_auc"] > 0.9
+        assert result[f"{model}_train_softmax_auc"] > 0.9
+    # confusion matrix must be sized to all three classes, not dropped to 2x2
+    cm = result["confusion_matrix"]
+    assert len(cm) == 3 and all(len(row) == 3 for row in cm)
+
+    result = run(data=str(p), metric="multiclass_f1")
+    assert result["metric"] == "multiclass_f1"
+    for model in ("logreg", "random_forest", "hist_gradient_boosting"):
+        assert 0.9 < result[f"{model}_test_multiclass_f1"] <= 1.0
+
+
+def test_run_multi_class_confusion_matrix_is_n_by_n(tmp_path):
+    # the default (accuracy) path on a 3-class CSV must still render a 3x3
+    # confusion matrix, sized to the classes present in the test split
+    if not _sklearn_available():
+        import pytest
+        pytest.skip("scikit-learn not installed")
+    rows = [["x", "y", "label"]]
+    rows += [[f"{0.2 + i * 0.01}", "0.2", "0"] for i in range(30)]
+    rows += [[f"{3.8 + i * 0.01}", "0.2", "1"] for i in range(30)]
+    rows += [[f"{0.2 + i * 0.01}", f"{3.8 + i * 0.01}", "2"] for i in range(30)]
+    p = _write_csv(tmp_path, rows)
+    result = run(data=str(p))
+    cm = result["confusion_matrix"]
+    assert len(cm) == 3 and all(len(row) == 3 for row in cm)
 
 
 def test_run_includes_logreg_hyperparam_search():
@@ -326,8 +535,16 @@ def test_print_confusion_matrix_layout():
     assert "10" in lines[1] and "25" in lines[2]
 
 
-def test_metrics_registry_covers_all_three():
-    assert set(METRICS) == {"accuracy", "f1", "roc_auc"}
+def test_metrics_registry_covers_all_metrics():
+    # three binary metrics plus the multi-class pair (macro F1, per-class
+    # softmax AUC) — run(metric=...) looks up names here
+    assert set(METRICS) == {
+        "accuracy",
+        "f1",
+        "roc_auc",
+        "multiclass_f1",
+        "softmax_auc",
+    }
 
 
 def test_f1_score_perfect_predictions_is_one():
