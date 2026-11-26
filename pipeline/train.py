@@ -276,7 +276,27 @@ def _model_softmax(model, X):
     return model.predict_proba(X)
 
 
-def run(data=None, metric="accuracy", n_folds=3):
+def _export_predictions_csv(path, y_true, y_pred, prob):
+    """Write the test-split predictions of one model to ``path`` as CSV.
+
+    Columns are ``true_label``, ``predicted_label``, and ``prob_positive``:
+    the ground-truth label, the model's hard prediction, and the continuous
+    score for the positive class (the ``predict_proba`` column, or the raw
+    decision value for a model without probabilities — the same source
+    ``roc_auc`` ranks against). ``prob_positive`` is rounded to 6 dp so the
+    file stays human-readable; the split's row order is preserved, so the
+    dump lines up one-for-one with the test split's rows.
+    """
+    import csv
+
+    with open(path, "w", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["true_label", "predicted_label", "prob_positive"])
+        for t, p, s in zip(y_true, y_pred, prob):
+            writer.writerow([int(t), int(p), round(float(s), 6)])
+
+
+def run(data=None, metric="accuracy", n_folds=3, csv_export=None):
     """End-to-end: load data -> standardize -> train LR (grid-searched), RF, HGB.
 
     With ``data`` (a CSV path) the features and label come from that file;
@@ -297,6 +317,14 @@ def run(data=None, metric="accuracy", n_folds=3):
     score of the grid-search-winning model (default 3). Must be at least 2:
     with one fold there is nothing to hold out, which would silently turn the
     "validation" score into a training score.
+
+    ``csv_export`` optionally names a file to receive the logistic-regression
+    baseline's test-split predictions as CSV (``true_label``,
+    ``predicted_label``, ``prob_positive`` — one row per test-split sample in
+    split order). Only the grid-search winner is dumped: it is the model every
+    other score in this report refers to, so a single-model dump matches the
+    JSON output rather than inventing a third one. The path is echoed back as
+    ``results["csv_export"]`` so callers know where the file landed.
     """
     from sklearn.linear_model import LogisticRegression
     from sklearn.ensemble import RandomForestClassifier
@@ -422,6 +450,15 @@ def run(data=None, metric="accuracy", n_folds=3):
     labels = tuple(sorted(set(int(v) for v in yte))) or (0, 1)
     cm = confusion_matrix(yte, clf_lr.predict(Xte), labels=labels)
     results["confusion_matrix"] = cm
+
+    # Optional prediction dump: the same test-split outputs as the confusion
+    # matrix above, written out as CSV for downstream tools (spreadsheet
+    # triage, per-row error review). Reuses the matrix's predictions and the
+    # continuous positive-class score so the file matches the report exactly.
+    if csv_export:
+        lr_test_pred = clf_lr.predict(Xte)
+        _export_predictions_csv(csv_export, yte, lr_test_pred, _model_scores(clf_lr, Xte))
+        results["csv_export"] = csv_export
 
     # CV and save/load share the grid-search winner fitted above — no refit.
     cv_scores: list[float] = []
@@ -562,6 +599,14 @@ if __name__ == "__main__":
         help="number of stratified validation folds for the CV score "
         "(default: 3; must be at least 2)",
     )
+    parser.add_argument(
+        "--csv-export",
+        metavar="PATH",
+        default=None,
+        help="dump the logistic-regression baseline's test-split predictions "
+        "to PATH as CSV (true_label, predicted_label, prob_positive); "
+        "training mode only — --predict skips it since it does no fitting",
+    )
     args = parser.parse_args()
 
     if args.predict:
@@ -577,6 +622,13 @@ if __name__ == "__main__":
         _, mean, std = standardize(Xtr)
         Xte = (Xte - mean) / std
         clf = load_best_model(args.predict)
+        if args.csv_export:
+            # no fitting happens in predict mode, so there is nothing new to
+            # export — warn on stderr instead of writing a file silently
+            print(
+                "note: --csv-export is ignored in --predict mode (no training run)",
+                file=sys.stderr,
+            )
         if args.metric == "softmax_auc":
             score = round(softmax_auc(yte, _model_softmax(clf, Xte)), 4)
         elif args.metric == "roc_auc":
@@ -598,6 +650,8 @@ if __name__ == "__main__":
         )
         sys.exit(0)
 
-    results = run(data=args.data, metric=args.metric, n_folds=args.n_folds)
+    results = run(
+        data=args.data, metric=args.metric, n_folds=args.n_folds, csv_export=args.csv_export
+    )
     print(print_confusion_matrix(results["confusion_matrix"]), file=sys.stderr)
     print(json.dumps(results, indent=2))

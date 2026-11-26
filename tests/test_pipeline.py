@@ -867,3 +867,114 @@ def test_cli_predict_reports_roc_auc_when_metric_roc_auc(tmp_path):
     assert report["test_roc_auc"] == expected
     # well-separated blobs: AUC should be essentially perfect
     assert report["test_roc_auc"] > 0.95
+
+
+# --- --csv-export: test-split prediction dump ---------------------------------
+
+
+def test_run_csv_export_writes_test_split_predictions(tmp_path):
+    """run(csv_export=...) dumps the LR baseline's test-split predictions."""
+    import csv as _csv
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    out = tmp_path / "preds.csv"
+    result = run(csv_export=str(out))
+    assert result["csv_export"] == str(out)
+    assert out.exists()
+    with out.open(newline="") as fh:
+        rows = list(_csv.reader(fh))
+    header, data = rows[0], rows[1:]
+    assert header == ["true_label", "predicted_label", "prob_positive"]
+    # one row per test-split sample, in split order
+    X, y = make_synthetic()
+    Xtr, Xte, ytr, yte = split(X, y)
+    assert len(data) == len(yte)
+
+    from pipeline.features import standardize
+    from pipeline.train import _model_scores, load_best_model
+
+    _, mean, std = standardize(Xtr)
+    Xte_std = (Xte - mean) / std
+    clf = load_best_model("best_model.pkl")  # run() persists the grid-search winner
+    expected_pred = [int(p) for p in clf.predict(Xte_std)]
+    assert [int(r[1]) for r in data] == expected_pred
+    # ground truth column must match the holdout labels row-for-row
+    assert [int(r[0]) for r in data] == [int(t) for t in yte]
+    # prob_positive is the positive-class probability, rounded to 6 dp
+    expected_prob = [round(float(s), 6) for s in _model_scores(clf, Xte_std)]
+    assert [float(r[2]) for r in data] == expected_prob
+
+
+def test_run_csv_export_on_csv_data(tmp_path):
+    """The dump works end-to-end on real CSV input too, with the same layout."""
+    import csv as _csv
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    p = _write_csv(
+        tmp_path,
+        [
+            ["x", "y", "label"],
+            *[[ "0.1", "0.2", "0"]] * 25 + [["3.9", "4.1", "1"]] * 25,
+        ],
+    )
+    out = tmp_path / "preds.csv"
+    result = run(data=str(p), csv_export=str(out))
+    assert result["csv_export"] == str(out)
+    with out.open(newline="") as fh:
+        rows = list(_csv.reader(fh))
+    header, data = rows[0], rows[1:]
+    assert header == ["true_label", "predicted_label", "prob_positive"]
+    # 30% test split of 50 rows -> 15 rows in the dump
+    assert len(data) == 15
+    # probabilities stay inside [0, 1] and every row is a binary label
+    for r in data:
+        assert int(r[0]) in (0, 1)
+        assert int(r[1]) in (0, 1)
+        assert 0.0 <= float(r[2]) <= 1.0
+
+
+def test_cli_csv_export_flag_writes_file(tmp_path):
+    """--csv-export PATH end-to-end: the CLI writes the dump and echoes the path."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    out = tmp_path / "dump.csv"
+    proc = _run_cli(["--csv-export", str(out)], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert report["csv_export"] == str(out)
+    assert out.exists()
+    first = out.read_text().splitlines()[0]
+    assert first == "true_label,predicted_label,prob_positive"
+
+
+def test_cli_csv_export_ignored_in_predict_mode(tmp_path):
+    """--predict does no fitting, so --csv-export warns on stderr and writes nothing."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    save = _run_cli([], cwd=tmp_path)
+    assert save.returncode == 0, save.stderr
+    model_path = tmp_path / "best_model.pkl"
+    out = tmp_path / "dump.csv"
+    proc = _run_cli(
+        ["--predict", str(model_path), "--csv-export", str(out)], cwd=tmp_path
+    )
+    assert proc.returncode == 0, proc.stderr
+    # the score report is still valid JSON on stdout...
+    json.loads(proc.stdout)
+    # ...with a note on stderr and no file written (predict mode does no fitting)
+    assert "--csv-export is ignored in --predict mode" in proc.stderr
+    assert not out.exists()
