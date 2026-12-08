@@ -978,3 +978,128 @@ def test_cli_csv_export_ignored_in_predict_mode(tmp_path):
     # ...with a note on stderr and no file written (predict mode does no fitting)
     assert "--csv-export is ignored in --predict mode" in proc.stderr
     assert not out.exists()
+
+
+# --- --seed: reproducibility of the synthetic data, split, and CV folds ------
+
+
+def test_run_same_seed_is_deterministic():
+    """Two run() calls with the same seed produce identical reports."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    a = run(seed=7)
+    b = run(seed=7)
+    # every score key must match exactly — data, split, CV folds, and the
+    # tree ensembles are all seeded off the same value
+    assert a["test_acc"] == b["test_acc"]
+    assert a["random_forest_test_acc"] == b["random_forest_test_acc"]
+    assert a["hist_gradient_boosting_test_acc"] == b["hist_gradient_boosting_test_acc"]
+    assert a["logreg_cv"]["fold_accs"] == b["logreg_cv"]["fold_accs"]
+
+
+def test_run_different_seed_changes_results():
+    """A different seed produces a different sample/split, so scores differ."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    a = run(seed=7)
+    b = run(seed=42)
+    # the synthetic blobs are well separated, so accuracy alone can coincide;
+    # the CV fold assignment is seed-sensitive even when scores match, and at
+    # least one of the tree-ensemble/feature-importance outputs must move
+    differs = (
+        a["test_acc"] != b["test_acc"]
+        or a["random_forest_test_acc"] != b["random_forest_test_acc"]
+        or a["logreg_cv"]["fold_accs"] != b["logreg_cv"]["fold_accs"]
+        or a["random_forest_feature_importances"] != b["random_forest_feature_importances"]
+    )
+    assert differs
+
+
+def test_run_seed_none_is_unseeded():
+    """seed=None leaves the run unseeded: it still completes and scores high."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run(seed=None)
+    assert result["test_acc"] > 0.85
+    assert len(result["logreg_cv"]["fold_accs"]) == 3
+
+
+def test_make_synthetic_seed_reproducible():
+    """make_synthetic is deterministic per seed (library-level contract)."""
+    X1, y1 = make_synthetic(n=60, seed=3)
+    X2, y2 = make_synthetic(n=60, seed=3)
+    assert np.array_equal(X1, X2)
+    assert np.array_equal(y1, y2)
+    X3, _ = make_synthetic(n=60, seed=4)
+    assert not np.array_equal(X1, X3)
+
+
+def test_split_seed_reproducible():
+    """split() honors its seed: same seed -> same split, different -> different."""
+    X, y = make_synthetic(n=200)
+    a_tr, a_te, _, _ = split(X, y, seed=11)
+    b_tr, b_te, _, _ = split(X, y, seed=11)
+    assert np.array_equal(a_tr, b_tr) and np.array_equal(a_te, b_te)
+    c_tr, _, _, _ = split(X, y, seed=12)
+    assert not np.array_equal(a_tr, c_tr)
+
+
+def test_cli_seed_flag_reproducible(tmp_path):
+    """--seed N end-to-end: two CLI runs with the same seed print identical JSON."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    p1 = _run_cli(["--seed", "5"], cwd=tmp_path)
+    p2 = _run_cli(["--seed", "5"], cwd=tmp_path)
+    assert p1.returncode == 0 and p2.returncode == 0
+    r1, r2 = json.loads(p1.stdout), json.loads(p2.stdout)
+    assert r1["test_acc"] == r2["test_acc"]
+    assert r1["logreg_cv"]["fold_accs"] == r2["logreg_cv"]["fold_accs"]
+
+
+def test_cli_seed_flag_changes_split(tmp_path):
+    """--seed with a different value produces a different report."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    p1 = _run_cli(["--seed", "5"], cwd=tmp_path)
+    p2 = _run_cli(["--seed", "88"], cwd=tmp_path)
+    r1, r2 = json.loads(p1.stdout), json.loads(p2.stdout)
+    differs = (
+        r1["test_acc"] != r2["test_acc"]
+        or r1["logreg_cv"]["fold_accs"] != r2["logreg_cv"]["fold_accs"]
+        or r1["random_forest_feature_importances"] != r2["random_forest_feature_importances"]
+    )
+    assert differs
+
+
+def test_cli_predict_honors_seed_for_split(tmp_path):
+    """--predict --seed N scores against the split that seed produces."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    save = _run_cli(["--seed", "7"], cwd=tmp_path)
+    assert save.returncode == 0, save.stderr
+    model_path = tmp_path / "best_model.pkl"
+    proc = _run_cli(["--predict", str(model_path), "--seed", "7"], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    # the seed-7 split is the default: --seed 7 must reproduce the same score
+    # as an unseeded predict run (both use seed 7's data and split)
+    plain = _run_cli(["--predict", str(model_path)], cwd=tmp_path)
+    assert json.loads(plain.stdout)["test_acc"] == report["test_acc"]
