@@ -296,7 +296,7 @@ def _export_predictions_csv(path, y_true, y_pred, prob):
             writer.writerow([int(t), int(p), round(float(s), 6)])
 
 
-def run(data=None, metric="accuracy", n_folds=3, csv_export=None):
+def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7):
     """End-to-end: load data -> standardize -> train LR (grid-searched), RF, HGB.
 
     With ``data`` (a CSV path) the features and label come from that file;
@@ -325,6 +325,14 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None):
     other score in this report refers to, so a single-model dump matches the
     JSON output rather than inventing a third one. The path is echoed back as
     ``results["csv_export"]`` so callers know where the file landed.
+
+    ``seed`` controls every RNG in the run: the synthetic-data generator, the
+    train/test split shuffle, and the stratified CV fold shuffles (default 7,
+    matching the library's historical behaviour). Two runs with the same seed
+    produce identical data, splits, and scores; different seeds produce
+    different ones. Pass ``seed=None`` for unseeded (fully random) runs when
+    you want a fresh sample each time — the estimators' own randomness is then
+    left at sklearn's defaults rather than pinned.
     """
     from sklearn.linear_model import LogisticRegression
     from sklearn.ensemble import RandomForestClassifier
@@ -335,9 +343,9 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None):
 
         X, y, feature_names = load_csv(data)
     else:
-        X, y = make_synthetic()
+        X, y = make_synthetic(seed=seed if seed is not None else 7)
         feature_names = ("x0", "x1")
-    Xtr, Xte, ytr, yte = split(X, y)
+    Xtr, Xte, ytr, yte = split(X, y, seed=seed if seed is not None else 7)
     Xtr, mean, std = standardize(Xtr)
     Xte = (Xte - mean) / std
 
@@ -409,7 +417,9 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None):
 
     from sklearn.ensemble import RandomForestClassifier
 
-    clf_rf = RandomForestClassifier(n_estimators=100, random_state=7).fit(Xtr, ytr)
+    clf_rf = RandomForestClassifier(
+        n_estimators=100, random_state=seed if seed is not None else 7
+    ).fit(Xtr, ytr)
     results["random_forest_train_acc"] = round(accuracy(ytr, clf_rf.predict(Xtr)), 4)
     results["random_forest_test_acc"] = round(accuracy(yte, clf_rf.predict(Xte)), 4)
     if metric != "accuracy":
@@ -430,9 +440,9 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None):
     # the same split.
     from sklearn.ensemble import HistGradientBoostingClassifier
 
-    clf_hgb = HistGradientBoostingClassifier(max_iter=200, random_state=7).fit(
-        Xtr, ytr
-    )
+    clf_hgb = HistGradientBoostingClassifier(
+        max_iter=200, random_state=seed if seed is not None else 7
+    ).fit(Xtr, ytr)
     results["hist_gradient_boosting_train_acc"] = round(
         accuracy(ytr, clf_hgb.predict(Xtr)), 4
     )
@@ -462,7 +472,7 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None):
 
     # CV and save/load share the grid-search winner fitted above — no refit.
     cv_scores: list[float] = []
-    for tr_idx, va_idx in _stratified_folds(ytr, n_folds):
+    for tr_idx, va_idx in _stratified_folds(ytr, n_folds, seed=seed if seed is not None else 7):
         fold_clf = LogisticRegression(C=best_c, max_iter=1000).fit(
             Xtr[tr_idx], ytr[tr_idx]
         )
@@ -490,7 +500,7 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None):
     return results
 
 
-def _stratified_folds(y, k):
+def _stratified_folds(y, k, seed=7):
     """Yield (train_idx, val_idx) arrays for k stratified folds over ``y``.
 
     Each class's samples are shuffled independently and round-robin assigned to
@@ -498,8 +508,12 @@ def _stratified_folds(y, k):
     the full dataset — the failure mode of a random split on imbalanced data is
     exactly what this prevents. Folds are disjoint and together cover every
     index exactly once; train for fold i is everything except fold i's rows.
+
+    ``seed`` controls the per-class shuffles (default 7, matching the library's
+    historical behaviour); different seeds produce different fold assignments
+    over the same data.
     """
-    rng = np.random.default_rng(7)
+    rng = np.random.default_rng(seed)
     order: dict[int, list[int]] = {}
     for cls in sorted(set(int(v) for v in y)):
         idx = [i for i, v in enumerate(y) if int(v) == cls]
@@ -607,6 +621,15 @@ if __name__ == "__main__":
         "to PATH as CSV (true_label, predicted_label, prob_positive); "
         "training mode only — --predict skips it since it does no fitting",
     )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=7,
+        help="RNG seed for the synthetic data generator, the train/test split, "
+        "the stratified CV folds, and the tree ensembles (default: 7). Two "
+        "runs with the same seed produce identical reports; a different seed "
+        "produces a different sample/split/fold assignment",
+    )
     args = parser.parse_args()
 
     if args.predict:
@@ -617,8 +640,8 @@ if __name__ == "__main__":
 
             X, y, _ = load_csv(args.data)
         else:
-            X, y = make_synthetic()
-        Xtr, Xte, _, yte = split(X, y)
+            X, y = make_synthetic(seed=args.seed)
+        Xtr, Xte, _, yte = split(X, y, seed=args.seed)
         _, mean, std = standardize(Xtr)
         Xte = (Xte - mean) / std
         clf = load_best_model(args.predict)
@@ -651,7 +674,8 @@ if __name__ == "__main__":
         sys.exit(0)
 
     results = run(
-        data=args.data, metric=args.metric, n_folds=args.n_folds, csv_export=args.csv_export
+        data=args.data, metric=args.metric, n_folds=args.n_folds,
+        csv_export=args.csv_export, seed=args.seed,
     )
     print(print_confusion_matrix(results["confusion_matrix"]), file=sys.stderr)
     print(json.dumps(results, indent=2))
