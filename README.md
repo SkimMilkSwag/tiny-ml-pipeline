@@ -47,6 +47,26 @@ the output. The flag applies to `--predict` mode too:
 python -m pipeline.train --predict best_model.pkl --metric roc_auc
 ```
 
+### Reproducibility (`--seed`)
+
+Every RNG in a training run is controlled by one seed: the synthetic-data
+generator, the train/test split shuffle, the stratified CV fold shuffles, and
+the tree ensembles' own randomness. The default is `7` (the library's
+historical value), so existing scripts keep producing identical reports:
+
+```bash
+python -m pipeline.train                # seed 7 — deterministic
+python -m pipeline.train --seed 42      # a different sample, split, and folds
+python -m pipeline.train --seed 5       # two runs with the same seed match exactly
+```
+
+Two runs with the same seed produce byte-identical JSON reports; a different
+seed produces a different sample/split/fold assignment (and therefore
+different scores and feature importances). `--seed` applies to `--predict`
+mode too, so you can score a saved model against a specific split. In the
+library: `run(seed=42)` — pass `seed=None` for a fully unseeded run when you
+want a fresh sample each time.
+
 ## Structure
 
 - `pipeline/features.py` — standardization + one-hot helpers
