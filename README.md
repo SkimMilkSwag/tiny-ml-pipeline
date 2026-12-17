@@ -29,6 +29,10 @@ python -m pipeline.train --metric roc_auc # threshold-free ranking score
 # run() persists the grid-search winner to best_model.pkl; predict against it
 # without retraining (same data source, same split protocol):
 python -m pipeline.train --predict best_model.pkl
+
+# dump the RandomForest's feature importances as CSV for spreadsheet triage:
+python -m pipeline.train --export-importances imps.csv
+# imps.csv: feature,importance — one row per feature, most important first
 ```
 
 `--data` expects a CSV with numeric feature columns plus a `label` column of
