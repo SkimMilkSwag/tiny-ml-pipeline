@@ -77,6 +77,11 @@ python -m pipeline.train --calibration-bins 5
 # sorted by |r| descending. The linear signal check: a feature with r ~ 0 has
 # no LINEAR relationship with the label even if the trees split on it
 
+# outlier fraction: --outlier-fraction adds results['outlier_fraction'] — the
+# share of test points whose LR probability lands within 0.1 of the decision
+# boundary (the uncertain zone). The model's self-doubt measure: well-
+# separated problems drive it toward 0, overlapping ones push it up
+
 # train on your own data instead of the synthetic blobs:
 python -m pipeline.train --data path/to/data.csv
 
