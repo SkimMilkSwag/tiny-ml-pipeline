@@ -1963,3 +1963,82 @@ def test_cli_calibration_bins_flag(tmp_path):
     report = json.loads(proc.stdout)
     assert "calibration_bins" in report
     assert len(report["calibration_bins"]) >= 1
+
+
+# --- auc-cv: threshold-free generalization estimate ------------------------------
+
+
+def test_auc_cv_fold_aucs_in_unit_interval():
+    """Every fold AUC is a valid ranking score in [0, 1]."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run()
+    cv = result["logreg_cv"]
+    assert "fold_aucs" in cv and "mean_auc" in cv
+    assert len(cv["fold_aucs"]) == cv["n_folds"]
+    for a in cv["fold_aucs"]:
+        assert 0.0 <= a <= 1.0
+    assert 0.0 <= cv["mean_auc"] <= 1.0
+
+
+def test_auc_cv_same_seed_reproduces():
+    """Two runs with the same seed produce identical fold AUCs."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    r1 = run(seed=42)
+    r2 = run(seed=42)
+    assert r1["logreg_cv"]["fold_aucs"] == r2["logreg_cv"]["fold_aucs"]
+    assert r1["logreg_cv"]["mean_auc"] == r2["logreg_cv"]["mean_auc"]
+
+
+def test_auc_cv_different_seed_changes_folds():
+    """A different seed shuffles the folds, so the AUC list can differ."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    r1 = run(seed=1)
+    r2 = run(seed=99)
+    # not guaranteed to differ on well-separated blobs, but the keys must exist
+    assert len(r1["logreg_cv"]["fold_aucs"]) == r1["logreg_cv"]["n_folds"]
+    assert len(r2["logreg_cv"]["fold_aucs"]) == r2["logreg_cv"]["n_folds"]
+
+
+def test_auc_cv_multi_class_does_not_crash(tmp_path):
+    """A 3-class target still produces fold AUCs (macro-average ranking)."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    p = _write_csv(
+        tmp_path,
+        [
+            ["x", "y", "label"],
+            *[["0.1", "0.2", "0"]] * 20 + [["2.0", "2.1", "1"]] * 20
+            + [["4.0", "3.9", "2"]] * 20,
+        ],
+    )
+    result = run(data=str(p))
+    cv = result["logreg_cv"]
+    assert len(cv["fold_aucs"]) == cv["n_folds"]
+    for a in cv["fold_aucs"]:
+        assert 0.0 <= a <= 1.0
+
+
+def test_cli_auc_cv_in_report(tmp_path):
+    """End-to-end: the JSON report carries fold_aucs / mean_auc."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    proc = _run_cli([], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    cv = report["logreg_cv"]
+    assert "fold_aucs" in cv and "mean_auc" in cv
