@@ -1730,3 +1730,136 @@ def test_cli_reports_precision_recall(tmp_path):
     assert "logreg_precision" in report
     assert "logreg_recall" in report
     assert report["logreg_precision"] > 0.85
+
+
+# --- specificity: the true-negative rate ---------------------------------------
+
+
+def test_specificity_hand_computed():
+    """TN/(TN+FP) from a hand-built confusion matrix."""
+    from pipeline.train import specificity
+
+    # truth=[1,1,0,0], pred=[1,1,1,0]: TN=1, FP=1 -> 0.5
+    assert abs(specificity([1, 1, 0, 0], [1, 1, 1, 0]) - 0.5) < 1e-9
+
+
+def test_specificity_all_negative_predictions_is_one():
+    """Predicting everything negative: every true negative is caught."""
+    from pipeline.train import specificity
+
+    assert specificity([0, 1, 0, 1], [0, 0, 0, 0]) == 1.0
+
+
+def test_specificity_no_negatives_is_zero():
+    """No true negatives at all: empty denominator -> 0.0."""
+    from pipeline.train import specificity
+
+    assert specificity([1, 1], [1, 0]) == 0.0
+
+
+def test_run_reports_logreg_specificity():
+    """run() adds logreg_specificity for binary problems."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run()
+    assert "logreg_specificity" in result
+    assert 0.0 <= result["logreg_specificity"] <= 1.0
+
+
+def test_run_multi_class_skips_specificity_key(tmp_path):
+    """A multi-class target has no single negative class: key is skipped."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    p = _write_csv(
+        tmp_path,
+        [
+            ["x", "y", "label"],
+            *[["0.1", "0.2", "0"]] * 20 + [["2.0", "2.1", "1"]] * 20
+            + [["4.0", "3.9", "2"]] * 20,
+        ],
+    )
+    result = run(data=str(p))
+    assert "logreg_specificity" not in result
+
+
+# --- npz export: the numpy twin of csv_export ----------------------------------
+
+
+def test_npz_export_keys_shapes_dtypes(tmp_path):
+    """The .npz carries true_label / predicted_label / prob_positive arrays."""
+    import numpy as np
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    p = tmp_path / "preds.npz"
+    result = run(npz_export=str(p))
+    assert result["npz_export"] == str(p)
+    z = np.load(p)
+    assert sorted(z.files) == ["predicted_label", "prob_positive", "true_label"]
+    for key in ("true_label", "predicted_label"):
+        assert z[key].dtype.kind == "i"  # integer labels
+    assert z[key].ndim == 1 and len(z["true_label"]) > 0
+
+
+def test_npz_export_matches_csv_export(tmp_path):
+    """Round-trip: the .npz arrays equal the CSV export row-for-row."""
+    import csv
+
+    import numpy as np
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    c = tmp_path / "preds.csv"
+    p = tmp_path / "preds.npz"
+    run(csv_export=str(c), npz_export=str(p))
+    with open(c) as fh:
+        rows = list(csv.reader(fh))
+    assert rows[0] == ["true_label", "predicted_label", "prob_positive"]
+    z = np.load(p)
+    assert len(rows) - 1 == len(z["true_label"])
+    for i, row in enumerate(rows[1:]):
+        assert int(row[0]) == int(z["true_label"][i])
+        assert int(row[1]) == int(z["predicted_label"][i])
+        assert abs(float(row[2]) - float(z["prob_positive"][i])) < 1e-6
+
+
+def test_cli_npz_export_flag(tmp_path):
+    """End-to-end: --npz-export writes a loadable .npz and echoes the path."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    out = tmp_path / "preds.npz"
+    proc = _run_cli(["--npz-export", str(out)], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert report["npz_export"] == str(out)
+    z = np.load(out) if False else None  # numpy imported below to keep skip clean
+    import numpy as np
+
+    z = np.load(out)
+    assert "true_label" in z.files
+
+
+def test_cli_npz_export_ignored_in_predict_mode(tmp_path):
+    """--predict mode warns on stderr instead of writing silently."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    # train once to get a model file
+    _run_cli([], cwd=tmp_path)
+    proc = _run_cli(["--predict", "best_model.pkl", "--npz-export", str(tmp_path / "x.npz")],
+                    cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    assert "ignored in --predict mode" in proc.stderr
