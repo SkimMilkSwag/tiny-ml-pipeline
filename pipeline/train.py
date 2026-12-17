@@ -252,6 +252,33 @@ def mae(y_true, y_prob):
     return float(total / len(pairs))
 
 
+def specificity(y_true, y_pred, pos_label=1):
+    """True-negative rate of the binary classifier (the recall's mirror).
+
+    ``specificity = TN / (TN + FP)`` — of everything actually negative, how
+    much was correctly left alone. The diagnostic behind precision/recall: a
+    high recall with low specificity means the model calls almost everything
+    positive (catches all positives, over-predicts the class); the pair
+    together tells you which error type dominates without reading the
+    confusion matrix.
+
+    Empty-denominator convention matches :func:`precision_recall`: 0.0 when
+    the class is absent from either side of the matrix.
+    """
+    tp = fp = tn = fn = 0
+    for t, p in zip(y_true, y_pred):
+        if int(t) == pos_label and int(p) == pos_label:
+            tp += 1
+        elif int(t) != pos_label and int(p) == pos_label:
+            fp += 1
+        elif int(t) != pos_label and int(p) != pos_label:
+            tn += 1
+        else:
+            fn += 1
+    denom = tn + fp
+    return (tn / denom) if denom else 0.0
+
+
 def precision_recall(y_true, y_pred, pos_label=1):
     """Precision and recall of the positive class from the confusion counts.
 
@@ -669,6 +696,7 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
         prec, rec = precision_recall(yte, clf_lr.predict(Xte))
         results["logreg_precision"] = round(prec, 4)
         results["logreg_recall"] = round(rec, 4)
+        results["logreg_specificity"] = round(specificity(yte, clf_lr.predict(Xte)), 4)
 
     # Optional prediction dump: the same test-split outputs as the confusion
     # matrix above, written out as CSV for downstream tools (spreadsheet
