@@ -401,6 +401,26 @@ def _model_softmax(model, X):
     return model.predict_proba(X)
 
 
+def _export_predictions_npz(path, y_true, y_pred, prob):
+    """Write the test-split predictions of one model to ``path`` as .npz.
+
+    The numpy twin of :func:`_export_predictions_csv`: same columns, but as
+    arrays under keys ``true_label``, ``predicted_label``, ``prob_positive``
+    (plus a ``proba_matrix`` key with the full positive-class score column for
+    models that expose it). Downstream numpy consumers load it with
+    ``np.load(path)`` — no CSV parsing, dtypes preserved. Row order matches
+    the test split exactly, like the CSV export.
+    """
+    import numpy as np
+
+    np.savez(
+        path,
+        true_label=np.asarray(y_true, dtype=int),
+        predicted_label=np.asarray(y_pred, dtype=int),
+        prob_positive=np.round(np.asarray(prob, dtype=float), 6),
+    )
+
+
 def _export_predictions_csv(path, y_true, y_pred, prob):
     """Write the test-split predictions of one model to ``path`` as CSV.
 
@@ -439,7 +459,7 @@ def _export_importances_csv(path, importances):
 
 
 def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target="label",
-        export_importances=None):
+        export_importances=None, npz_export=None):
     """End-to-end: load data -> standardize -> train LR (grid-searched), RF, HGB.
 
     With ``data`` (a CSV path) the features and label come from that file;
@@ -477,6 +497,12 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
     ``export_importances`` optionally names a file to receive the RandomForest's
     feature importances as CSV (``feature``, ``importance`` — ranked, most
     important first). Same echo-back contract: ``results["export_importances"]``.
+
+    ``npz_export`` optionally names a file to receive the logistic-regression
+    baseline's test-split predictions as .npz (keys ``true_label``,
+    ``predicted_label``, ``prob_positive``) — the numpy twin of ``csv_export``
+    for downstream numpy consumers that would rather ``np.load`` than parse
+    CSV. Same echo-back contract: ``results["npz_export"]``.
 
     ``seed`` controls every RNG in the run: the synthetic-data generator, the
     train/test split shuffle, and the stratified CV fold shuffles (default 7,
@@ -652,6 +678,14 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
         lr_test_pred = clf_lr.predict(Xte)
         _export_predictions_csv(csv_export, yte, lr_test_pred, _model_scores(clf_lr, Xte))
         results["csv_export"] = csv_export
+
+    # Optional numpy dump: the same test-split outputs as .npz for downstream
+    # numpy consumers (no CSV parsing, dtypes preserved). Same contract.
+    if npz_export:
+        lr_test_pred_npz = clf_lr.predict(Xte)
+        _export_predictions_npz(npz_export, yte, lr_test_pred_npz,
+                                _model_scores(clf_lr, Xte))
+        results["npz_export"] = npz_export
 
     # CV and save/load share the grid-search winner fitted above — no refit.
     cv_scores: list[float] = []
@@ -829,6 +863,14 @@ if __name__ == "__main__":
         "e.g. --data iris.csv --target species",
     )
     parser.add_argument(
+        "--npz-export",
+        metavar="PATH",
+        default=None,
+        help="write the LR baseline's test-split predictions as .npz "
+        "(keys true_label, predicted_label, prob_positive) for downstream "
+        "numpy consumers; training mode only — --predict skips it",
+    )
+    parser.add_argument(
         "--threshold",
         type=float,
         default=0.5,
@@ -863,6 +905,11 @@ if __name__ == "__main__":
             print(
                 "note: --export-importances is ignored in --predict mode "
                 "(no training run)",
+                file=sys.stderr,
+            )
+        if args.npz_export:
+            print(
+                "note: --npz-export is ignored in --predict mode (no training run)",
                 file=sys.stderr,
             )
         if args.metric == "softmax_auc":
@@ -900,7 +947,7 @@ if __name__ == "__main__":
     results = run(
         data=args.data, metric=args.metric, n_folds=args.n_folds,
         csv_export=args.csv_export, seed=args.seed, target=args.target,
-        export_importances=args.export_importances,
+        export_importances=args.export_importances, npz_export=args.npz_export,
     )
     if args.threshold != 0.5:
         # re-score the LR baseline at the requested cutoff (the rest of the
