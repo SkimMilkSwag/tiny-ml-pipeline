@@ -1863,3 +1863,103 @@ def test_cli_npz_export_ignored_in_predict_mode(tmp_path):
                     cwd=tmp_path)
     assert proc.returncode == 0, proc.stderr
     assert "ignored in --predict mode" in proc.stderr
+
+
+# --- calibration bins: reliability-diagram data ---------------------------------
+
+
+def test_calibration_bins_perfect_calibration_is_zero_error():
+    """A perfectly calibrated model: mean_prob == observed_freq, zero error."""
+    from pipeline.train import calibration_bins
+
+    bins = calibration_bins([1, 0, 1, 0], [1.0, 0.0, 1.0, 0.0], n_bins=2)
+    assert len(bins) == 2
+    for lo, hi, count, mean_prob, observed, brier_part in bins:
+        assert abs(mean_prob - observed) < 1e-9
+        assert brier_part == 0.0
+
+
+def test_calibration_bins_hand_computed():
+    """Per-bin stats match a hand-built example."""
+    from pipeline.train import calibration_bins
+
+    # probs 0.9/0.8 (bin [0.5,1)) labels 1/1; probs 0.1/0.2 (bin [0,0.5)) labels 0/0
+    bins = calibration_bins([1, 1, 0, 0], [0.9, 0.8, 0.1, 0.2], n_bins=2)
+    assert len(bins) == 2
+    low = next(b for b in bins if b[0] == 0.0)
+    high = next(b for b in bins if b[0] == 0.5)
+    assert low[2] == 2 and high[2] == 2  # counts
+    assert abs(low[3] - 0.15) < 1e-9 and abs(low[4] - 0.0) < 1e-9  # mean/observed
+    assert abs(high[3] - 0.85) < 1e-9 and abs(high[4] - 1.0) < 1e-9
+
+
+def test_calibration_bins_empty_input_raises():
+    """Empty input raises like the other metric helpers."""
+    import pytest
+
+    from pipeline.train import calibration_bins
+
+    with pytest.raises(ValueError, match="at least one sample"):
+        calibration_bins([], [], n_bins=5)
+
+
+def test_calibration_bins_n_bins_guard():
+    """n_bins < 1 raises at call time."""
+    import pytest
+
+    from pipeline.train import calibration_bins
+
+    with pytest.raises(ValueError, match="n_bins must be >= 1"):
+        calibration_bins([1], [0.5], n_bins=0)
+
+
+def test_calibration_bins_p_one_goes_to_last_bin():
+    """A probability of exactly 1.0 lands in the last bin, not out of range."""
+    from pipeline.train import calibration_bins
+
+    bins = calibration_bins([1], [1.0], n_bins=4)
+    assert len(bins) == 1
+    lo, hi, count, mean_prob, observed, brier_part = bins[0]
+    assert (lo, hi) == (0.75, 1.0)
+    assert count == 1 and mean_prob == 1.0 and observed == 1.0
+
+
+def test_run_reports_calibration_bins():
+    """run(calibration_bins_n=N) adds the per-bin reliability data."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run(calibration_bins_n=4)
+    assert "calibration_bins" in result
+    bins = result["calibration_bins"]
+    assert len(bins) >= 1
+    for b in bins:
+        assert set(b.keys()) == {"lo", "hi", "count", "mean_prob",
+                                 "observed_freq", "brier_part"}
+        assert b["count"] >= 1
+
+
+def test_run_calibration_bins_off_by_default():
+    """Without the flag, no calibration_bins key appears."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run()
+    assert "calibration_bins" not in result
+
+
+def test_cli_calibration_bins_flag(tmp_path):
+    """End-to-end: --calibration-bins N puts the bin data in the JSON report."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    proc = _run_cli(["--calibration-bins", "5"], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert "calibration_bins" in report
+    assert len(report["calibration_bins"]) >= 1
