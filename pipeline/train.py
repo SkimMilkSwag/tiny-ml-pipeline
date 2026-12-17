@@ -252,6 +252,33 @@ def mae(y_true, y_prob):
     return float(total / len(pairs))
 
 
+def precision_recall(y_true, y_pred, pos_label=1):
+    """Precision and recall of the positive class from the confusion counts.
+
+    ``precision = TP / (TP + FP)`` — of everything predicted positive, how
+    much was right; ``recall = TP / (TP + FN)`` — of everything truly
+    positive, how much was caught. Both use the standard 0.0 convention when
+    their denominator is empty (no positive predictions -> precision 0; no
+    true positives -> recall 0). Returns ``(precision, recall)`` as floats.
+
+    The pair is the diagnostic behind the F1 number: F1 hides *which* error
+    type dominates, while precision/recall name it — a high-precision/low-
+    recall model misses positives, a low-precision/high-recall one cries
+    wolf. Kept numpy-free like ``f1_score`` so callers don't need array input.
+    """
+    tp = fp = fn = 0
+    for t, p in zip(y_true, y_pred):
+        if int(p) == pos_label and int(t) == pos_label:
+            tp += 1
+        elif int(p) == pos_label:
+            fp += 1
+        elif int(t) == pos_label:
+            fn += 1
+    precision = tp / (tp + fp) if (tp + fp) else 0.0
+    recall = tp / (tp + fn) if (tp + fn) else 0.0
+    return float(precision), float(recall)
+
+
 METRICS = {
     "accuracy": accuracy,
     "f1": f1_score,
@@ -608,6 +635,14 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
     labels = tuple(sorted(set(int(v) for v in yte))) or (0, 1)
     cm = confusion_matrix(yte, clf_lr.predict(Xte), labels=labels)
     results["confusion_matrix"] = cm
+
+    # Precision/recall of the positive class at the 0.5 cutoff: the diagnostic
+    # behind the F1 number. Binary problems only — a multi-class target has no
+    # single positive class to report, so the keys are skipped there.
+    if set(int(v) for v in yte) <= {0, 1}:
+        prec, rec = precision_recall(yte, clf_lr.predict(Xte))
+        results["logreg_precision"] = round(prec, 4)
+        results["logreg_recall"] = round(rec, 4)
 
     # Optional prediction dump: the same test-split outputs as the confusion
     # matrix above, written out as CSV for downstream tools (spreadsheet
