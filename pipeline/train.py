@@ -203,6 +203,33 @@ def brier_score(y_true, y_prob):
     return float(total / len(pairs))
 
 
+def log_loss(y_true, y_prob, eps=1e-15):
+    """Mean negative log-likelihood of the positive-class probabilities.
+
+    ``LogLoss = -mean(t_i * log(p_i) + (1 - t_i) * log(1 - p_i))``: the
+    cross-entropy between the labels and the model's predicted probabilities.
+    0 for a perfectly calibrated model, unbounded for a confidently wrong one
+    (a probability of exactly 0 on a true positive would be -inf without the
+    ``eps`` clamp). Like Brier it reads the probability rather than the hard
+    prediction, but it penalizes confident misses *more* steeply — log loss
+    grows without bound as p -> 0 or 1 on the wrong side, while Brier caps at 1.
+
+    Binary only: ``y_prob`` is the positive-class probability per sample,
+    ``y_true`` the 0/1 labels. Raises ValueError on empty input, like the other
+    metric helpers raise on degenerate input.
+    """
+    import math
+
+    pairs = list(zip(y_true, y_prob))
+    if not pairs:
+        raise ValueError("log_loss needs at least one sample")
+    total = 0.0
+    for t, p in pairs:
+        p = min(max(float(p), eps), 1.0 - eps)  # clamp away from log(0)
+        total += -(int(t) * math.log(p) + (1 - int(t)) * math.log(1.0 - p))
+    return float(total / len(pairs))
+
+
 METRICS = {
     "accuracy": accuracy,
     "f1": f1_score,
@@ -210,6 +237,7 @@ METRICS = {
     "multiclass_f1": multiclass_f1,
     "softmax_auc": softmax_auc,
     "brier": brier_score,
+    "log_loss": log_loss,
 }
 """Registry of evaluation metrics by name; ``run(metric=...)`` looks them up here.
 
@@ -459,6 +487,11 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
             return (
                 round(brier_score(ytr_, _model_scores(model, Xtr_)), 4),
                 round(brier_score(yte_, _model_scores(model, Xte_)), 4),
+            )
+        if metric == "log_loss":
+            return (
+                round(log_loss(ytr_, _model_scores(model, Xtr_)), 4),
+                round(log_loss(yte_, _model_scores(model, Xte_)), 4),
             )
         return (
             round(METRICS[metric](ytr_, model.predict(Xtr_)), 4),
@@ -775,6 +808,8 @@ if __name__ == "__main__":
             score = round(roc_auc_score(yte, _model_scores(clf, Xte)), 4)
         elif args.metric == "brier":
             score = round(brier_score(yte, _model_scores(clf, Xte)), 4)
+        elif args.metric == "log_loss":
+            score = round(log_loss(yte, _model_scores(clf, Xte)), 4)
         else:
             preds = (
                 predict_at_threshold(clf, Xte, threshold=args.threshold)
