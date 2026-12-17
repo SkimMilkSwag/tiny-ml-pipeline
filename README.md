@@ -42,6 +42,10 @@ python -m pipeline.train --calibration-bins 5
 # recall) at each — the data behind a PR curve, with recall monotone
 # non-increasing in the threshold
 
+# ROC curve data: results['roc_curve'] records (FPR, TPR) at 20 cutoffs
+# (0.05..1.00) — the ranking-quality twin of the PR curve; its area equals
+# roc_auc_score, and TPR is monotone non-increasing in the threshold
+
 # train on your own data instead of the synthetic blobs:
 python -m pipeline.train --data path/to/data.csv
 
