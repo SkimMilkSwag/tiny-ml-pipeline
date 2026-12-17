@@ -46,6 +46,10 @@ python -m pipeline.train --calibration-bins 5
 # (0.05..1.00) — the ranking-quality twin of the PR curve; its area equals
 # roc_auc_score, and TPR is monotone non-increasing in the threshold
 
+# per-fold error-type breakdown: results['logreg_cv']['fold_confusion_matrices']
+# holds one confusion matrix per CV fold — which cells carry the errors, not
+# just how many (diagonal-dominant on separable data)
+
 # train on your own data instead of the synthetic blobs:
 python -m pipeline.train --data path/to/data.csv
 
