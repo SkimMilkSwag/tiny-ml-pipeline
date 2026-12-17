@@ -247,6 +247,27 @@ def feature_importances(clf, feature_names=("x0", "x1")):
     )
 
 
+def predict_at_threshold(model, X, threshold=0.5):
+    """Hard predictions of a scoring model at an explicit decision cutoff.
+
+    ``model.predict`` is fixed at the 0.5 probability cutoff; this applies any
+    other one instead: every sample whose positive-class score (the
+    ``predict_proba`` column, or the raw decision value for a model without
+    probabilities) is >= ``threshold`` predicts class 1, everything else class
+    0. Raising the threshold trades recall for precision (fewer false
+    positives, more false negatives); lowering it does the reverse — the same
+    knob you reach for when one error type costs more than the other.
+
+    Thresholds outside [0, 1] are legal and meaningful: ``threshold=1.1``
+    predicts class 0 for every sample, ``threshold=-0.1`` predicts class 1 for
+    every sample. The score source matches :func:`_model_scores`, so a
+    threshold sweep and an ROC-AUC reading of the same model agree on which
+    direction is "more positive".
+    """
+    scores = _model_scores(model, X)
+    return [1 if float(s) >= threshold else 0 for s in scores]
+
+
 def _model_scores(model, X):
     """Continuous scores a metric can rank against: probabilities if the model
     exposes them, else raw decision values. Used for ``roc_auc``, which needs an
@@ -630,6 +651,15 @@ if __name__ == "__main__":
         "runs with the same seed produce identical reports; a different seed "
         "produces a different sample/split/fold assignment",
     )
+    parser.add_argument(
+        "--threshold",
+        type=float,
+        default=0.5,
+        help="decision cutoff for the logistic-regression baseline: samples "
+        "whose positive-class probability is >= threshold predict class 1 "
+        "(default: 0.5, sklearn's own cutoff). Raise it to trade recall for "
+        "precision; applies in --predict mode too",
+    )
     args = parser.parse_args()
 
     if args.predict:
@@ -657,25 +687,50 @@ if __name__ == "__main__":
         elif args.metric == "roc_auc":
             score = round(roc_auc_score(yte, _model_scores(clf, Xte)), 4)
         else:
-            score = round(METRICS[args.metric](yte, clf.predict(Xte)), 4)
-        print(
-            json.dumps(
-                {
-                    "model_path": args.predict,
-                    "metric": args.metric,
-                    f"test_{args.metric}": score,
-                    # legacy key: --predict predates the metric flag and its
-                    # consumers read test_acc, so it stays (== accuracy score)
-                    "test_acc": round(accuracy(yte, clf.predict(Xte)), 4),
-                },
-                indent=2,
+            preds = (
+                predict_at_threshold(clf, Xte, threshold=args.threshold)
+                if args.threshold != 0.5
+                else clf.predict(Xte)
             )
-        )
+            score = round(METRICS[args.metric](yte, preds), 4)
+        report = {
+            "model_path": args.predict,
+            "metric": args.metric,
+            f"test_{args.metric}": score,
+            # legacy key: --predict predates the metric flag and its
+            # consumers read test_acc, so it stays (== accuracy score)
+            "test_acc": round(accuracy(yte, clf.predict(Xte)), 4),
+        }
+        if args.threshold != 0.5:
+            # echo the cutoff so a report never travels without the setting
+            # that produced its hard-prediction scores
+            report["threshold"] = args.threshold
+        print(json.dumps(report, indent=2))
         sys.exit(0)
 
     results = run(
         data=args.data, metric=args.metric, n_folds=args.n_folds,
         csv_export=args.csv_export, seed=args.seed,
     )
+    if args.threshold != 0.5:
+        # re-score the LR baseline at the requested cutoff (the rest of the
+        # report — CV, RF/HGB comparisons — stays on sklearn's own predictions)
+        from pipeline.features import standardize
+
+        if args.data:
+            from pipeline.load import load_csv
+
+            Xd, yd, _ = load_csv(args.data)
+        else:
+            Xd, yd = make_synthetic(seed=args.seed)
+        Xtr_, Xte_, _, yte_ = split(Xd, yd, seed=args.seed)
+        _, mean_, std_ = standardize(Xtr_)
+        Xte_std = (Xte_ - mean_) / std_
+        clf_ = load_best_model("best_model.pkl")  # run() persists the winner
+        preds_ = predict_at_threshold(clf_, Xte_std, threshold=args.threshold)
+        results["threshold"] = args.threshold
+        results[f"logreg_test_{args.metric}_at_threshold"] = round(
+            METRICS[args.metric](yte_, preds_), 4
+        )
     print(print_confusion_matrix(results["confusion_matrix"]), file=sys.stderr)
     print(json.dumps(results, indent=2))
