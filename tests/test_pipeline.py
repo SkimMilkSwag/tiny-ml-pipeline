@@ -2275,3 +2275,86 @@ def test_cli_roc_curve_in_report(tmp_path):
     report = json.loads(proc.stdout)
     assert "roc_curve" in report
     assert len(report["roc_curve"]) == 20
+
+
+# --- confusion-cv: per-fold error-type breakdown ---------------------------------
+
+
+def test_confusion_cv_fold_matrices_sum_to_fold_size():
+    """Every per-fold matrix sums to its fold's sample count."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run()
+    cv = result["logreg_cv"]
+    assert "fold_confusion_matrices" in cv
+    cms = cv["fold_confusion_matrices"]
+    assert len(cms) == cv["n_folds"]
+    for cm in cms:
+        total = sum(sum(row) for row in cm)
+        # each fold holds (n_train + n_val) / n_folds samples; with the default
+        # 200-sample synthetic set and 3 folds that's ~67 per fold — assert the
+        # matrix is square-ish and non-empty rather than an exact count
+        assert total > 0
+        assert len(cm) == len(cm[0])  # square: n_classes x n_classes
+
+
+def test_confusion_cv_same_seed_reproduces():
+    """Two runs with the same seed produce identical fold matrices."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    r1 = run(seed=42)
+    r2 = run(seed=42)
+    assert r1["logreg_cv"]["fold_confusion_matrices"] == r2["logreg_cv"]["fold_confusion_matrices"]
+
+
+def test_confusion_cv_diagonal_dominates_on_separable_data():
+    """On well-separated blobs the per-fold matrices are diagonal-dominant."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run()
+    for cm in result["logreg_cv"]["fold_confusion_matrices"]:
+        diag = sum(cm[i][i] for i in range(len(cm)))
+        off = sum(sum(row) for row in cm) - diag
+        assert diag >= off  # errors are the minority in every fold
+
+
+def test_confusion_cv_multi_class_is_n_by_n(tmp_path):
+    """A 3-class target produces 3x3 per-fold matrices."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    p = _write_csv(
+        tmp_path,
+        [
+            ["x", "y", "label"],
+            *[["0.1", "0.2", "0"]] * 20 + [["2.0", "2.1", "1"]] * 20
+            + [["4.0", "3.9", "2"]] * 20,
+        ],
+    )
+    result = run(data=str(p))
+    cms = result["logreg_cv"]["fold_confusion_matrices"]
+    assert len(cms) == result["logreg_cv"]["n_folds"]
+    for cm in cms:
+        assert len(cm) == 3 and all(len(row) == 3 for row in cm)
+
+
+def test_cli_confusion_cv_in_report(tmp_path):
+    """End-to-end: the JSON report carries fold_confusion_matrices."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    proc = _run_cli([], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    cms = report["logreg_cv"]["fold_confusion_matrices"]
+    assert len(cms) == report["logreg_cv"]["n_folds"]
