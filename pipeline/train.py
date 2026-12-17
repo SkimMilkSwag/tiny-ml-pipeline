@@ -524,7 +524,7 @@ def _export_importances_csv(path, importances):
 
 def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target="label",
         export_importances=None, npz_export=None, calibration_bins_n=0,
-        learning_curve=False, validation_curve=False):
+        learning_curve=False, validation_curve=False, calibration_curve=False):
     """End-to-end: load data -> standardize -> train LR (grid-searched), RF, HGB.
 
     With ``data`` (a CSV path) the features and label come from that file;
@@ -585,6 +585,12 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
     the LR baseline's test accuracy vs regularization C over a log-spaced grid
     (0.01..100, 8 points) — the data behind a validation-curve plot, showing
     the sweet spot between over- and under-regularization.
+
+    ``calibration_curve`` (default False) adds ``results["calibration_curve"]``:
+    the reliability diagram data at 10 equal-spacing cutoffs (0.05..0.95) —
+    per bin, the mean predicted probability vs the observed positive frequency.
+    A perfectly calibrated model lands on the diagonal; where it doesn't is
+    where the miscalibration lives. The plot-twin of ``calibration_bins_n``.
 
     ``seed`` controls every RNG in the run: the synthetic-data generator, the
     train/test split shuffle, and the stratified CV fold shuffles (default 7,
@@ -811,6 +817,27 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
             for lo, hi, n, mp, of, bp in calibration_bins(yte, lr_scores,
                                                           n_bins=calibration_bins_n)
         ]
+
+    # Calibration curve: the reliability diagram data at 10 fixed cutoffs
+    # (0.05..0.95). For each bin: the mean predicted probability vs the
+    # observed positive frequency — a perfectly calibrated model lands on the
+    # diagonal, and where it doesn't is where the miscalibration lives. This
+    # is the plot-twin of calibration_bins (which sweeps equal-WIDTH bins);
+    # the curve uses equal-SPACING cutoffs so the x-axis reads as probability.
+    if calibration_curve:
+        cc_points = []
+        for t in [round(0.05 * i, 2) for i in range(1, 11)]:  # 0.05 .. 0.95
+            mask = [abs(s - t) <= 0.05 for s in lr_scores]
+            if not any(mask):
+                continue  # empty bin: skipped, like calibration_bins
+            probs_t = [s for s, m in zip(lr_scores, mask) if m]
+            labels_t = [lab for lab, m in zip(yte, mask) if m]
+            mean_p = sum(probs_t) / len(probs_t)
+            observed = sum(labels_t) / len(labels_t)
+            cc_points.append({"threshold": t, "count": len(probs_t),
+                              "mean_prob": round(mean_p, 4),
+                              "observed_freq": round(observed, 4)})
+        results["calibration_curve"] = cc_points
 
     # Optional prediction dump: the same test-split outputs as the confusion
     # matrix above, written out as CSV for downstream tools (spreadsheet
@@ -1083,6 +1110,13 @@ if __name__ == "__main__":
         "the data behind a validation-curve plot",
     )
     parser.add_argument(
+        "--calibration-curve",
+        action="store_true",
+        help="add results['calibration_curve']: the reliability diagram data "
+        "at 10 equal-spacing cutoffs (0.05..0.95) — per bin, mean predicted "
+        "probability vs observed positive frequency",
+    )
+    parser.add_argument(
         "--threshold",
         type=float,
         default=0.5,
@@ -1163,6 +1197,7 @@ if __name__ == "__main__":
         calibration_bins_n=args.calibration_bins,
         learning_curve=args.learning_curve,
         validation_curve=args.validation_curve,
+        calibration_curve=args.calibration_curve,
     )
     if args.threshold != 0.5:
         # re-score the LR baseline at the requested cutoff (the rest of the
