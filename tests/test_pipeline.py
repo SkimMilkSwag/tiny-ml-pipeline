@@ -1219,3 +1219,79 @@ def test_cli_predict_honors_threshold(tmp_path):
     _, mean, std = standardize(Xtr)
     clf = load_best_model(str(model_path))
     assert report["test_acc"] == round(accuracy(yte, clf.predict((Xte - mean) / std)), 4)
+
+
+# --- --target: configurable label column name ----------------------------------
+
+
+def test_run_target_custom_column_name(tmp_path):
+    """run(data=..., target="species") trains on a CSV whose label column has another name."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    p = _write_csv(
+        tmp_path,
+        [
+            ["x", "y", "species"],
+            *[["0.1", "0.2", "0"]] * 25 + [["3.9", "4.1", "1"]] * 25,
+        ],
+    )
+    result = run(data=str(p), target="species")
+    assert result["test_acc"] > 0.85
+
+
+def test_run_target_missing_column_fails_loudly(tmp_path):
+    """A typo'd --target raises ValueError instead of training on the wrong column."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    p = _write_csv(
+        tmp_path,
+        [
+            ["x", "y", "label"],
+            *[["0.1", "0.2", "0"]] * 25 + [["3.9", "4.1", "1"]] * 25,
+        ],
+    )
+    import pytest
+
+    with pytest.raises(ValueError, match="target column 'species' not in header"):
+        run(data=str(p), target="species")
+
+
+def test_cli_target_flag_trains_on_custom_column(tmp_path):
+    """--data f.csv --target species end-to-end: the CLI honors the flag."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    p = tmp_path / "iris.csv"
+    p.write_text(
+        "sepal_length,sepal_width,species\n"
+        + "5.1,3.5,0\n" * 25
+        + "6.7,3.0,1\n" * 25
+    )
+    proc = _run_cli(["--data", str(p), "--target", "species"], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert report["test_acc"] > 0.85
+    # feature names come from the CSV's non-target columns
+    assert set(report["random_forest_feature_importances"].keys()) == {
+        "sepal_length", "sepal_width"
+    }
+
+
+def test_cli_target_flag_missing_column_errors(tmp_path):
+    """--target with a column that isn't in the CSV fails loudly (non-zero exit)."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    p = tmp_path / "data.csv"
+    p.write_text("x,y,label\n0.1,0.2,0\n3.9,4.1,1\n")
+    proc = _run_cli(["--data", str(p), "--target", "nope"], cwd=tmp_path)
+    assert proc.returncode != 0
+    assert "target column 'nope' not in header" in proc.stderr
