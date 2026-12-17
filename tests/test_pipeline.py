@@ -1377,3 +1377,90 @@ def test_cli_export_importances_ignored_in_predict_mode(tmp_path):
     json.loads(proc.stdout)
     assert "--export-importances is ignored in --predict mode" in proc.stderr
     assert not out.exists()
+
+
+# --- brier: calibration score ---------------------------------------------------
+
+
+def test_brier_score_perfect_calibration_is_zero():
+    """A model that says exactly the truth scores 0."""
+    from pipeline.train import brier_score
+
+    assert brier_score([0, 1, 0, 1], [0.0, 1.0, 0.0, 1.0]) == 0.0
+
+
+def test_brier_score_confidently_wrong_is_one():
+    """A model that is confidently wrong on every sample scores 1."""
+    from pipeline.train import brier_score
+
+    assert brier_score([0, 1, 0, 1], [1.0, 0.0, 1.0, 0.0]) == 1.0
+
+
+def test_brier_score_hand_computed_case():
+    """Mean squared error against a mixed set of probabilities."""
+    from pipeline.train import brier_score
+
+    # (0.9-0)^2 + (0.4-1)^2 + (0.7-0)^2 + (0.2-1)^2 = 0.81+0.36+0.49+0.64 = 2.30
+    # mean over 4 samples = 0.575
+    assert abs(brier_score([0, 1, 0, 1], [0.9, 0.4, 0.7, 0.2]) - 0.575) < 1e-9
+
+
+def test_brier_score_rejects_empty_input():
+    """Empty input raises ValueError like the other metric helpers."""
+    import pytest
+
+    from pipeline.train import brier_score
+
+    with pytest.raises(ValueError, match="at least one sample"):
+        brier_score([], [])
+
+
+def test_run_metric_brier_reports_calibration_keys():
+    """run(metric='brier') adds logreg/random_forest/hgb train+test brier keys."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run(metric="brier")
+    assert result["metric"] == "brier"
+    for prefix in ("logreg", "random_forest", "hist_gradient_boosting"):
+        assert f"{prefix}_train_brier" in result
+        assert f"{prefix}_test_brier" in result
+        # well-separated blobs: every model should be well calibrated-ish
+        assert result[f"{prefix}_test_brier"] < 0.2
+    # legacy accuracy keys stay
+    assert "test_acc" in result
+
+
+def test_cli_metric_brier_end_to_end(tmp_path):
+    """--metric brier end-to-end: the CLI reports calibration scores."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    proc = _run_cli(["--metric", "brier"], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert report["metric"] == "brier"
+    assert "logreg_test_brier" in report
+    assert report["logreg_test_brier"] < 0.2
+
+
+def test_cli_predict_honors_metric_brier(tmp_path):
+    """--predict --metric brier scores the saved model's calibration."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    save = _run_cli([], cwd=tmp_path)
+    assert save.returncode == 0, save.stderr
+    model_path = tmp_path / "best_model.pkl"
+    proc = _run_cli(["--predict", str(model_path), "--metric", "brier"], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert report["metric"] == "brier"
+    assert report["test_brier"] < 0.2
