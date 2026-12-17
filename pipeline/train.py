@@ -756,6 +756,23 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
                              "recall": round(r_t, 4)})
         results["pr_curve"] = pr_curve
 
+        # ROC curve data: (FPR, TPR) at 20 cutoffs sweeping the same scores.
+        # The ranking-quality twin of the PR curve — FPR/TPR at each threshold
+        # let a plot show the model's discrimination independent of the class
+        # balance, and the area under it equals roc_auc_score on these points.
+        roc_curve = []
+        for t in [round(0.05 * i, 2) for i in range(1, 21)]:  # 0.05 .. 1.00
+            preds_t = [1 if s >= t else 0 for s in lr_scores]
+            tp = sum(1 for a, b in zip(yte, preds_t) if a == 1 and b == 1)
+            fp = sum(1 for a, b in zip(yte, preds_t) if a == 0 and b == 1)
+            fn = sum(1 for a, b in zip(yte, preds_t) if a == 1 and b == 0)
+            tn = sum(1 for a, b in zip(yte, preds_t) if a == 0 and b == 0)
+            tpr = tp / (tp + fn) if (tp + fn) else 0.0
+            fpr = fp / (fp + tn) if (fp + tn) else 0.0
+            roc_curve.append({"threshold": t, "fpr": round(fpr, 4),
+                              "tpr": round(tpr, 4)})
+        results["roc_curve"] = roc_curve
+
     # Calibration decomposition of the Brier score: reliability-bin data for
     # the LR baseline (where the miscalibration lives, not just how much).
     if calibration_bins_n:
