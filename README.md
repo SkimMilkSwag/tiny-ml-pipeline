@@ -66,6 +66,12 @@ python -m pipeline.train --calibration-bins 5
 # calibrated model lands on the diagonal; where it doesn't is where the
 # miscalibration lives (the plot-twin of --calibration-bins)
 
+# residuals: --residuals adds results['residuals'] — the LR baseline's
+# test-split residuals (true label - predicted probability), one per test
+# point. Positive = under-predicted, negative = over-predicted. The list a
+# notebook plots against index to find the worst-called points — the
+# error-analysis twin of --csv-export
+
 # train on your own data instead of the synthetic blobs:
 python -m pipeline.train --data path/to/data.csv
 
