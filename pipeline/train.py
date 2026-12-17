@@ -525,7 +525,7 @@ def _export_importances_csv(path, importances):
 def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target="label",
         export_importances=None, npz_export=None, calibration_bins_n=0,
         learning_curve=False, validation_curve=False, calibration_curve=False,
-        residuals=False):
+        residuals=False, feature_correlation=False):
     """End-to-end: load data -> standardize -> train LR (grid-searched), RF, HGB.
 
     With ``data`` (a CSV path) the features and label come from that file;
@@ -732,6 +732,23 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
     results["random_forest_feature_importances"] = {
         name: round(float(imp), 4) for name, imp in rf_imps.items()
     }
+
+    # Feature screening: the Pearson correlation of each feature with the
+    # label (on the training split), sorted by |r| descending. The linear
+    # signal check — a feature with r ~ 0 carries no LINEAR relationship with
+    # the label even if the tree models split on it. JSON-serialisable list of
+    # {feature, correlation} dicts for a downstream notebook to bar-chart.
+    if feature_correlation:
+        corr_pairs = []
+        for j, name in enumerate(feature_names):
+            col = Xtr[:, j]
+            denom = np.sqrt(((col - col.mean()) ** 2).sum() *
+                            ((ytr - ytr.mean()) ** 2).sum())
+            r = float(((col - col.mean()) * (ytr - ytr.mean())).sum() / denom) \
+                if denom > 0 else 0.0
+            corr_pairs.append({"feature": name, "correlation": round(r, 4)})
+        corr_pairs.sort(key=lambda p: -abs(p["correlation"]))
+        results["feature_correlation"] = corr_pairs
 
     # Optional importance dump: the RF's ranked importances as CSV for
     # spreadsheet triage. Same contract as csv_export — the path is echoed
@@ -1138,6 +1155,15 @@ if __name__ == "__main__":
     )
 
     parser.add_argument(
+        "--feature-correlation",
+        action="store_true",
+        help="add results['feature_correlation']: the Pearson correlation of "
+        "each feature with the label (training split), sorted by |r| "
+        "descending — the linear signal check a downstream notebook bar-charts "
+        "(default off)",
+    )
+
+    parser.add_argument(
         "--threshold",
         type=float,
         default=0.5,
@@ -1220,6 +1246,7 @@ if __name__ == "__main__":
         validation_curve=args.validation_curve,
         calibration_curve=args.calibration_curve,
         residuals=args.residuals,
+        feature_correlation=args.feature_correlation,
     )
     if args.threshold != 0.5:
         # re-score the LR baseline at the requested cutoff (the rest of the
