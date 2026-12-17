@@ -806,6 +806,7 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
     cv_scores: list[float] = []
     cv_aucs: list[float] = []
     cv_f1s: list[float] = []
+    cv_cms: list[list[list[int]]] = []
     for tr_idx, va_idx in _stratified_folds(ytr, n_folds, seed=seed if seed is not None else 7):
         fold_clf = LogisticRegression(C=best_c, max_iter=1000).fit(
             Xtr[tr_idx], ytr[tr_idx]
@@ -818,6 +819,10 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
         # Unlike the AUC it moves with --threshold, which is the point — it
         # measures generalization at the cutoff the report actually uses.
         cv_f1s.append(round(f1_score(ytr[va_idx], fold_clf.predict(Xtr[va_idx])), 4))
+        # per-fold confusion matrix: the error-type breakdown behind each
+        # fold's accuracy/F1 — which cells carry the errors, not just how many
+        fold_preds = fold_clf.predict(Xtr[va_idx])
+        cv_cms.append(confusion_matrix(ytr[va_idx], fold_preds, labels=labels))
     results["logreg_cv"] = {
         "n_folds": n_folds,
         "fold_accs": cv_scores,
@@ -832,6 +837,9 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
         # like the headline f1 score — generalization at the cutoff used.
         "fold_f1s": cv_f1s,
         "mean_f1": round(sum(cv_f1s) / len(cv_f1s), 4),
+        # per-fold confusion matrices: the error-type breakdown behind each
+        # fold's accuracy/F1 (which cells carry the errors, not just how many)
+        "fold_confusion_matrices": cv_cms,
     }
 
     # Persist the winner to a default artifact so a script can predict against
