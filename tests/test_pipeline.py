@@ -2108,3 +2108,87 @@ def test_cli_f1_cv_in_report(tmp_path):
     report = json.loads(proc.stdout)
     cv = report["logreg_cv"]
     assert "fold_f1s" in cv and "mean_f1" in cv
+
+
+# --- pr-curve: the precision-recall trade-off data -------------------------------
+
+
+def test_pr_curve_has_nineteen_points():
+    """The curve sweeps 0.05..0.95 in 0.05 steps — 19 points."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run()
+    curve = result["pr_curve"]
+    assert len(curve) == 19
+    assert curve[0]["threshold"] == 0.05
+    assert curve[-1]["threshold"] == 0.95
+
+
+def test_pr_curve_recall_monotone_non_increasing():
+    """Raising the cutoff never increases recall — the trade-off is monotone."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    recalls = [pt["recall"] for pt in run()["pr_curve"]]
+    for i in range(len(recalls) - 1):
+        assert recalls[i] >= recalls[i + 1] - 1e-9
+
+
+def test_pr_curve_point_at_half_matches_report():
+    """The threshold=0.5 point equals logreg_precision / logreg_recall."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run()
+    mid = next(pt for pt in result["pr_curve"] if abs(pt["threshold"] - 0.5) < 1e-9)
+    assert mid["precision"] == result["logreg_precision"]
+    assert mid["recall"] == result["logreg_recall"]
+
+
+def test_pr_curve_values_in_unit_interval():
+    """Every precision/recall on the curve is a valid score in [0, 1]."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    for pt in run()["pr_curve"]:
+        assert set(pt.keys()) == {"threshold", "precision", "recall"}
+        assert 0.0 <= pt["precision"] <= 1.0
+        assert 0.0 <= pt["recall"] <= 1.0
+
+
+def test_pr_curve_multi_class_skipped(tmp_path):
+    """A multi-class target has no single positive class: key is skipped."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    p = _write_csv(
+        tmp_path,
+        [
+            ["x", "y", "label"],
+            *[["0.1", "0.2", "0"]] * 20 + [["2.0", "2.1", "1"]] * 20
+            + [["4.0", "3.9", "2"]] * 20,
+        ],
+    )
+    result = run(data=str(p))
+    assert "pr_curve" not in result
+
+
+def test_cli_pr_curve_in_report(tmp_path):
+    """End-to-end: the JSON report carries the pr_curve list."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    proc = _run_cli([], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert "pr_curve" in report
+    assert len(report["pr_curve"]) == 19
