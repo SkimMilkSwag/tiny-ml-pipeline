@@ -33,7 +33,9 @@ python -m pipeline.train --calibration-bins 5
 
 # threshold-free generalization estimate: the LR baseline's ROC AUC under
 # stratified CV lives in results['logreg_cv'] as fold_aucs / mean_auc — it
-# reads the continuous score, so it does not move when --threshold does
+# reads the continuous score, so it does not move when --threshold does.
+# The threshold-aware twin is fold_f1s / mean_f1: per-fold F1 on hard
+# predictions, which moves with the cutoff like the headline f1 score
 
 # train on your own data instead of the synthetic blobs:
 python -m pipeline.train --data path/to/data.csv
