@@ -525,7 +525,7 @@ def _export_importances_csv(path, importances):
 def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target="label",
         export_importances=None, npz_export=None, calibration_bins_n=0,
         learning_curve=False, validation_curve=False, calibration_curve=False,
-        residuals=False, feature_correlation=False):
+        residuals=False, feature_correlation=False, outlier_fraction=False):
     """End-to-end: load data -> standardize -> train LR (grid-searched), RF, HGB.
 
     With ``data`` (a CSV path) the features and label come from that file;
@@ -833,6 +833,15 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
         lr_scores_te = _model_scores(clf_lr, Xte)
         resid = (yte - lr_scores_te).tolist()
         results["residuals"] = [round(r, 4) for r in resid]
+
+    # Outlier fraction: the share of test points whose LR probability lands
+    # within 0.1 of the decision boundary (the uncertain zone). The model's
+    # self-doubt measure — a well-separated problem drives it toward 0; an
+    # overlapping one pushes it up. JSON-serialisable float for the report.
+    if outlier_fraction:
+        lr_scores_out = _model_scores(clf_lr, Xte)
+        uncertain = int(np.sum(np.abs(lr_scores_out - 0.5) < 0.1))
+        results["outlier_fraction"] = round(uncertain / len(lr_scores_out), 4)
 
     # Calibration decomposition of the Brier score: reliability-bin data for
     # the LR baseline (where the miscalibration lives, not just how much).
@@ -1164,6 +1173,14 @@ if __name__ == "__main__":
     )
 
     parser.add_argument(
+        "--outlier-fraction",
+        action="store_true",
+        help="add results['outlier_fraction']: the share of test points whose "
+        "LR probability lands within 0.1 of the decision boundary (the "
+        "uncertain zone) — the model's self-doubt measure (default off)",
+    )
+
+    parser.add_argument(
         "--threshold",
         type=float,
         default=0.5,
@@ -1247,6 +1264,7 @@ if __name__ == "__main__":
         calibration_curve=args.calibration_curve,
         residuals=args.residuals,
         feature_correlation=args.feature_correlation,
+        outlier_fraction=args.outlier_fraction,
     )
     if args.threshold != 0.5:
         # re-score the LR baseline at the requested cutoff (the rest of the
