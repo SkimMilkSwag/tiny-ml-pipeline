@@ -67,6 +67,32 @@ mode too, so you can score a saved model against a specific split. In the
 library: `run(seed=42)` — pass `seed=None` for a fully unseeded run when you
 want a fresh sample each time.
 
+### Moving the decision cutoff (`--threshold`)
+
+`model.predict` cuts at probability 0.5; `--threshold` moves that cutoff. A
+sample whose positive-class probability is >= the threshold predicts class 1,
+everything else class 0 — so raising it trades recall for precision (fewer
+false positives, more false negatives) and lowering it does the reverse:
+
+```bash
+python -m pipeline.train --threshold 0.9   # conservative: predict 1 only when confident
+python -m pipeline.train --threshold 0.2   # permissive: catch nearly every positive
+```
+
+The report gains a `threshold` key and a
+`logreg_test_<metric>_at_threshold` score for the LR baseline at that cutoff
+(the rest of the report — CV, RF/HGB comparisons — stays on sklearn's own
+predictions). It applies in `--predict` mode too:
+
+```bash
+python -m pipeline.train --predict best_model.pkl --metric f1 --threshold 0.9
+```
+
+In the library: `predict_at_threshold(model, X, threshold=0.5)`. Thresholds
+outside [0, 1] are legal — `1.1` predicts class 0 for every sample, `-0.1`
+predicts class 1 for every one — which makes the extreme cases useful as
+sanity checks when sweeping the cutoff by hand.
+
 ## Structure
 
 - `pipeline/features.py` — standardization + one-hot helpers
