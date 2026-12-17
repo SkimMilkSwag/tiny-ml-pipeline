@@ -536,14 +536,15 @@ def test_print_confusion_matrix_layout():
 
 
 def test_metrics_registry_covers_all_metrics():
-    # three binary metrics plus the multi-class pair (macro F1, per-class
-    # softmax AUC) — run(metric=...) looks up names here
+    # binary metrics (accuracy, f1, roc_auc, brier) plus the multi-class pair
+    # (macro F1, per-class softmax AUC) — run(metric=...) looks up names here
     assert set(METRICS) == {
         "accuracy",
         "f1",
         "roc_auc",
         "multiclass_f1",
         "softmax_auc",
+        "brier",
     }
 
 

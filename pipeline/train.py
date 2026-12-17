@@ -180,12 +180,36 @@ def softmax_auc(y_true, y_prob):
     return float(sum(aucs) / len(aucs))
 
 
+def brier_score(y_true, y_prob):
+    """Mean squared error between the positive-class probability and the label.
+
+    ``Brier = mean((p_i - t_i)^2)`` over every sample: 0 for a model that is
+    perfectly calibrated AND correct, 1 for one that is confidently wrong on
+    every sample. Unlike accuracy it reads the *probability*, not the hard
+    prediction, so it rewards calibrated confidence — a model that says 0.9
+    and is right beats one that says 0.51 and is right, and a confident miss
+    costs more than a hesitant one.
+
+    Binary only: ``y_prob`` is the positive-class probability (or decision
+    value) per sample, ``y_true`` the 0/1 labels. Raises ValueError on empty
+    input, like the other metric helpers raise on degenerate input.
+    """
+    pairs = list(zip(y_true, y_prob))
+    if not pairs:
+        raise ValueError("brier_score needs at least one sample")
+    total = 0.0
+    for t, p in pairs:
+        total += (float(p) - int(t)) ** 2
+    return float(total / len(pairs))
+
+
 METRICS = {
     "accuracy": accuracy,
     "f1": f1_score,
     "roc_auc": roc_auc_score,
     "multiclass_f1": multiclass_f1,
     "softmax_auc": softmax_auc,
+    "brier": brier_score,
 }
 """Registry of evaluation metrics by name; ``run(metric=...)`` looks them up here.
 
@@ -195,7 +219,9 @@ binary continuous output so it does not depend on the 0.5 decision threshold.
 macro-averaged one-vs-rest, AUC as macro-averaged per-class ranking of the
 model's full softmax row (every class's probability column is scored), which is
 why ``_model_scores`` hands them the whole probability matrix rather than the
-single positive-class column.
+single positive-class column. ``brier`` scores binary calibration: the mean
+squared error between the positive-class probability and the label — it reads
+the probability, so a confident miss costs more than a hesitant one.
 """
 
 
@@ -416,7 +442,8 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
         output so it does not depend on the 0.5 decision threshold. The
         multi-class pair (multiclass_f1, softmax_auc) works on any number of
         classes: F1 is macro-averaged one-vs-rest over hard predictions, and
-        AUC ranks the model's full softmax row per class.
+        AUC ranks the model's full softmax row per class. brier scores binary
+        calibration off the positive-class probability column.
         """
         if metric == "roc_auc":
             return (
@@ -427,6 +454,11 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
             return (
                 round(METRICS[metric](ytr_, _model_softmax(model, Xtr_)), 4),
                 round(METRICS[metric](yte_, _model_softmax(model, Xte_)), 4),
+            )
+        if metric == "brier":
+            return (
+                round(brier_score(ytr_, _model_scores(model, Xtr_)), 4),
+                round(brier_score(yte_, _model_scores(model, Xte_)), 4),
             )
         return (
             round(METRICS[metric](ytr_, model.predict(Xtr_)), 4),
@@ -741,6 +773,8 @@ if __name__ == "__main__":
             score = round(softmax_auc(yte, _model_softmax(clf, Xte)), 4)
         elif args.metric == "roc_auc":
             score = round(roc_auc_score(yte, _model_scores(clf, Xte)), 4)
+        elif args.metric == "brier":
+            score = round(brier_score(yte, _model_scores(clf, Xte)), 4)
         else:
             preds = (
                 predict_at_threshold(clf, Xte, threshold=args.threshold)
