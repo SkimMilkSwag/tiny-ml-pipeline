@@ -523,7 +523,8 @@ def _export_importances_csv(path, importances):
 
 
 def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target="label",
-        export_importances=None, npz_export=None, calibration_bins_n=0):
+        export_importances=None, npz_export=None, calibration_bins_n=0,
+        learning_curve=False):
     """End-to-end: load data -> standardize -> train LR (grid-searched), RF, HGB.
 
     With ``data`` (a CSV path) the features and label come from that file;
@@ -574,6 +575,11 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
     ``brier_part``) — the data behind a reliability diagram. A perfectly
     calibrated model has ``mean_prob == observed_freq`` in every bin; where
     they diverge is where the miscalibration lives.
+
+    ``learning_curve`` (default False) adds ``results["learning_curve"]``: the
+    LR baseline refit on 10%..100% of the training data (10 points), each with
+    its test accuracy — the data behind a learning-curve plot, showing where
+    more data stops buying accuracy.
 
     ``seed`` controls every RNG in the run: the synthetic-data generator, the
     train/test split shuffle, and the stratified CV fold shuffles (default 7,
@@ -802,6 +808,25 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
                                 _model_scores(clf_lr, Xte))
         results["npz_export"] = npz_export
 
+    # Learning curve: the LR baseline's test score vs training-set fraction.
+    # Refit on 10%..100% of the training data (9 points) and record each
+    # fold's test accuracy — the data behind a learning-curve plot, showing
+    # where more data stops buying accuracy (the plateau).
+    if learning_curve:
+        from sklearn.linear_model import LogisticRegression as _LR
+
+        Xtr_full, ytr_full = Xtr, ytr
+        n_tr = len(Xtr_full)
+        lc_points = []
+        for frac in [round(0.1 * i, 1) for i in range(1, 11)]:  # 0.1 .. 1.0
+            m = max(2, int(n_tr * frac))
+            # deterministic sub-sample: first m rows of the (already split) data
+            lc_clf = _LR(C=best_c, max_iter=1000).fit(Xtr_full[:m], ytr_full[:m])
+            lc_acc = round(accuracy(yte, lc_clf.predict(Xte)), 4)
+            lc_points.append({"train_fraction": frac, "n_train": m,
+                              "test_acc": lc_acc})
+        results["learning_curve"] = lc_points
+
     # CV and save/load share the grid-search winner fitted above — no refit.
     cv_scores: list[float] = []
     cv_aucs: list[float] = []
@@ -1023,6 +1048,13 @@ if __name__ == "__main__":
         "0 (default) skips it",
     )
     parser.add_argument(
+        "--learning-curve",
+        action="store_true",
+        help="add results['learning_curve']: the LR baseline refit on "
+        "10%%..100%% of the training data (10 points), each with its test "
+        "accuracy — the data behind a learning-curve plot",
+    )
+    parser.add_argument(
         "--threshold",
         type=float,
         default=0.5,
@@ -1101,6 +1133,7 @@ if __name__ == "__main__":
         csv_export=args.csv_export, seed=args.seed, target=args.target,
         export_importances=args.export_importances, npz_export=args.npz_export,
         calibration_bins_n=args.calibration_bins,
+        learning_curve=args.learning_curve,
     )
     if args.threshold != 0.5:
         # re-score the LR baseline at the requested cutoff (the rest of the
