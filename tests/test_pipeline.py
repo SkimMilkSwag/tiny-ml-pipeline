@@ -1295,3 +1295,84 @@ def test_cli_target_flag_missing_column_errors(tmp_path):
     proc = _run_cli(["--data", str(p), "--target", "nope"], cwd=tmp_path)
     assert proc.returncode != 0
     assert "target column 'nope' not in header" in proc.stderr
+
+
+# --- --export-importances: RF importance dump ----------------------------------
+
+
+def test_run_export_importances_writes_ranked_csv(tmp_path):
+    """run(export_importances=...) dumps the RF's importances, ranked."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    out = tmp_path / "imps.csv"
+    result = run(export_importances=str(out))
+    assert result["export_importances"] == str(out)
+    assert out.exists()
+    lines = out.read_text().splitlines()
+    assert lines[0] == "feature,importance"
+    # one row per feature (x0, x1 on synthetic data), importances descending
+    rows = [ln.split(",") for ln in lines[1:]]
+    assert len(rows) == 2
+    imps = [float(r[1]) for r in rows]
+    assert imps == sorted(imps, reverse=True)
+    assert abs(sum(imps) - 1.0) < 1e-3  # RF importances sum to ~1
+
+
+def test_run_export_importances_on_csv_data_uses_column_names(tmp_path):
+    """The dump's feature names come from the CSV's columns."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    p = _write_csv(
+        tmp_path,
+        [
+            ["x", "y", "label"],
+            *[["0.1", "0.2", "0"]] * 25 + [["3.9", "4.1", "1"]] * 25,
+        ],
+    )
+    out = tmp_path / "imps.csv"
+    result = run(data=str(p), export_importances=str(out))
+    assert result["export_importances"] == str(out)
+    lines = out.read_text().splitlines()
+    names = {ln.split(",")[0] for ln in lines[1:]}
+    assert names == {"x", "y"}
+
+
+def test_cli_export_importances_flag_writes_file(tmp_path):
+    """--export-importances PATH end-to-end: the CLI writes the dump and echoes the path."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    out = tmp_path / "imps.csv"
+    proc = _run_cli(["--export-importances", str(out)], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert report["export_importances"] == str(out)
+    assert out.read_text().splitlines()[0] == "feature,importance"
+
+
+def test_cli_export_importances_ignored_in_predict_mode(tmp_path):
+    """--predict does no fitting, so --export-importances warns and writes nothing."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    save = _run_cli([], cwd=tmp_path)
+    assert save.returncode == 0, save.stderr
+    model_path = tmp_path / "best_model.pkl"
+    out = tmp_path / "imps.csv"
+    proc = _run_cli(
+        ["--predict", str(model_path), "--export-importances", str(out)], cwd=tmp_path
+    )
+    assert proc.returncode == 0, proc.stderr
+    json.loads(proc.stdout)
+    assert "--export-importances is ignored in --predict mode" in proc.stderr
+    assert not out.exists()
