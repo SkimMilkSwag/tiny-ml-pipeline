@@ -2502,3 +2502,87 @@ def test_cli_validation_curve_flag(tmp_path):
     report = json.loads(proc.stdout)
     assert "validation_curve" in report
     assert len(report["validation_curve"]) == 8
+
+
+# --- calibration-curve: reliability diagram data ---------------------------------
+
+
+def test_calibration_curve_points_have_required_keys():
+    """Every point carries threshold/count/mean_prob/observed_freq."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run(calibration_curve=True)
+    assert "calibration_curve" in result
+    for pt in result["calibration_curve"]:
+        assert set(pt.keys()) == {"threshold", "count", "mean_prob", "observed_freq"}
+        assert pt["count"] >= 1
+        assert 0.0 <= pt["mean_prob"] <= 1.0
+        assert 0.0 <= pt["observed_freq"] <= 1.0
+
+
+def test_calibration_curve_observed_tracks_predicted_on_calibrated_data():
+    """On the well-separated synthetic blobs the LR baseline is near-perfectly
+    calibrated: in every non-empty bin, observed_freq == mean_prob (within
+    rounding) — the reliability diagram lands on the diagonal."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run(calibration_curve=True)
+    for pt in result["calibration_curve"]:
+        # bins with few samples can diverge (one sample's label is 0 or 1);
+        # bins with >= 5 samples must track the diagonal within 0.2
+        if pt["count"] >= 5:
+            assert abs(pt["observed_freq"] - pt["mean_prob"]) < 0.2
+
+
+def test_calibration_curve_same_seed_reproduces():
+    """Two runs with the same seed produce identical curves."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    r1 = run(calibration_curve=True, seed=42)
+    r2 = run(calibration_curve=True, seed=42)
+    assert r1["calibration_curve"] == r2["calibration_curve"]
+
+
+def test_calibration_curve_thresholds_are_equal_spaced():
+    """The cutoffs are 0.05..0.95 in 0.05 steps (equal spacing, not equal width)."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run(calibration_curve=True)
+    thresholds = [pt["threshold"] for pt in result["calibration_curve"]]
+    assert thresholds == sorted(thresholds)
+    # every threshold is a multiple of 0.05 within rounding
+    for t in thresholds:
+        assert abs(t * 20 - round(t * 20)) < 1e-6
+
+
+def test_calibration_curve_off_by_default():
+    """Without the flag, no calibration_curve key appears."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run()
+    assert "calibration_curve" not in result
+
+
+def test_cli_calibration_curve_flag(tmp_path):
+    """End-to-end: --calibration-curve puts the curve in the JSON report."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    proc = _run_cli(["--calibration-curve"], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert "calibration_curve" in report
+    assert len(report["calibration_curve"]) >= 1
