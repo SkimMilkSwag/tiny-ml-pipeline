@@ -25,6 +25,7 @@ python -m pipeline.train --data path/to/data.csv
 # report F1 or ROC-AUC for every model instead of accuracy:
 python -m pipeline.train --metric f1      # hard-prediction metric
 python -m pipeline.train --metric roc_auc # threshold-free ranking score
+python -m pipeline.train --metric brier   # calibration: mean squared probability error
 
 # run() persists the grid-search winner to best_model.pkl; predict against it
 # without retraining (same data source, same split protocol):
@@ -50,10 +51,15 @@ In the library it's `run(data="iris.csv", target="species")`. A typo'd name
 raises `ValueError: target column 'species' not in header [...]` instead of
 silently training on the wrong feature.
 
-`--metric` (default `accuracy`) switches the per-model evaluation to `f1` or
-`roc_auc`. Accuracy and F1 score hard 0/1 predictions; ROC-AUC scores the model's
-continuous output (probability of the positive class), so it does not depend on
-the 0.5 decision threshold. Each non-default metric adds a
+`--metric` (default `accuracy`) switches the per-model evaluation to `f1`,
+`roc_auc`, or `brier`. Accuracy and F1 score hard 0/1 predictions; ROC-AUC
+scores the model's continuous output (probability of the positive class), so it
+does not depend on the 0.5 decision threshold. Brier scores *calibration*: the
+mean squared error between each sample's positive-class probability and its
+label — 0 for a perfectly calibrated model, 1 for one confidently wrong on
+every sample. Unlike accuracy it rewards calibrated confidence: a model that
+says 0.9 and is right beats one that says 0.51 and is right, and a confident
+miss costs more than a hesitant one. Each non-default metric adds a
 `<model>_train_<metric>` / `<model>_test_<metric>` pair to the JSON report while
 the legacy `*_acc` keys stay, and the chosen metric is echoed as `"metric"` in
 the output. The flag applies to `--predict` mode too:
