@@ -317,7 +317,25 @@ def _export_predictions_csv(path, y_true, y_pred, prob):
             writer.writerow([int(t), int(p), round(float(s), 6)])
 
 
-def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target="label"):
+def _export_importances_csv(path, importances):
+    """Write a feature -> importance mapping to ``path`` as CSV.
+
+    Columns are ``feature`` and ``importance``, one row per feature in the
+    order given (callers pass the sorted-descending dict from
+    :func:`feature_importances`, so the file reads as a ranked list).
+    Importances are rounded to 6 dp so the file stays human-readable.
+    """
+    import csv
+
+    with open(path, "w", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["feature", "importance"])
+        for name, imp in importances.items():
+            writer.writerow([name, round(float(imp), 6)])
+
+
+def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target="label",
+        export_importances=None):
     """End-to-end: load data -> standardize -> train LR (grid-searched), RF, HGB.
 
     With ``data`` (a CSV path) the features and label come from that file;
@@ -351,6 +369,10 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
     other score in this report refers to, so a single-model dump matches the
     JSON output rather than inventing a third one. The path is echoed back as
     ``results["csv_export"]`` so callers know where the file landed.
+
+    ``export_importances`` optionally names a file to receive the RandomForest's
+    feature importances as CSV (``feature``, ``importance`` — ranked, most
+    important first). Same echo-back contract: ``results["export_importances"]``.
 
     ``seed`` controls every RNG in the run: the synthetic-data generator, the
     train/test split shuffle, and the stratified CV fold shuffles (default 7,
@@ -459,6 +481,13 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
     results["random_forest_feature_importances"] = {
         name: round(float(imp), 4) for name, imp in rf_imps.items()
     }
+
+    # Optional importance dump: the RF's ranked importances as CSV for
+    # spreadsheet triage. Same contract as csv_export — the path is echoed
+    # back so callers know where the file landed.
+    if export_importances:
+        _export_importances_csv(export_importances, rf_imps)
+        results["export_importances"] = export_importances
 
     # Gradient-boosted trees as the third comparison point. HistGradientBoosting
     # is a histogram-based learner that handles mixed feature scales without
@@ -657,6 +686,14 @@ if __name__ == "__main__":
         "produces a different sample/split/fold assignment",
     )
     parser.add_argument(
+        "--export-importances",
+        metavar="PATH",
+        default=None,
+        help="dump the RandomForest's feature importances to PATH as CSV "
+        "(feature, importance — ranked, most important first); training mode "
+        "only — --predict skips it since it does no fitting",
+    )
+    parser.add_argument(
         "--target",
         default="label",
         help="name of the CSV column holding the labels (default: 'label'); "
@@ -694,6 +731,12 @@ if __name__ == "__main__":
                 "note: --csv-export is ignored in --predict mode (no training run)",
                 file=sys.stderr,
             )
+        if args.export_importances:
+            print(
+                "note: --export-importances is ignored in --predict mode "
+                "(no training run)",
+                file=sys.stderr,
+            )
         if args.metric == "softmax_auc":
             score = round(softmax_auc(yte, _model_softmax(clf, Xte)), 4)
         elif args.metric == "roc_auc":
@@ -723,6 +766,7 @@ if __name__ == "__main__":
     results = run(
         data=args.data, metric=args.metric, n_folds=args.n_folds,
         csv_export=args.csv_export, seed=args.seed, target=args.target,
+        export_importances=args.export_importances,
     )
     if args.threshold != 0.5:
         # re-score the LR baseline at the requested cutoff (the rest of the
