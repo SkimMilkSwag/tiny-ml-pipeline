@@ -31,6 +31,10 @@ python -m pipeline.train --npz-export preds.npz
 python -m pipeline.train --calibration-bins 5
 # results['calibration_bins']: per-bin lo/hi/count/mean_prob/observed_freq/brier_part
 
+# threshold-free generalization estimate: the LR baseline's ROC AUC under
+# stratified CV lives in results['logreg_cv'] as fold_aucs / mean_auc — it
+# reads the continuous score, so it does not move when --threshold does
+
 # train on your own data instead of the synthetic blobs:
 python -m pipeline.train --data path/to/data.csv
 
