@@ -1103,3 +1103,119 @@ def test_cli_predict_honors_seed_for_split(tmp_path):
     # as an unseeded predict run (both use seed 7's data and split)
     plain = _run_cli(["--predict", str(model_path)], cwd=tmp_path)
     assert json.loads(plain.stdout)["test_acc"] == report["test_acc"]
+
+
+# --- --threshold: the decision cutoff knob ------------------------------------
+
+
+def test_predict_at_threshold_default_matches_model_predict():
+    """predict_at_threshold(threshold=0.5) agrees with model.predict()."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    from pipeline.features import standardize
+    from pipeline.train import load_best_model, predict_at_threshold, save_best_model
+
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as d:
+        path = str(Path(d) / "m.pkl")
+        save_best_model(path)
+        clf = load_best_model(path)
+        X, y = make_synthetic()
+        Xtr, Xte, _, _ = split(X, y)
+        _, mean, std = standardize(Xtr)
+        Xte_std = (Xte - mean) / std
+        assert predict_at_threshold(clf, Xte_std, threshold=0.5) == list(
+            clf.predict(Xte_std)
+        )
+
+
+def test_predict_at_threshold_extreme_values_flip_all_predictions():
+    """threshold above every score -> all 0; below every score -> all 1."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    from pipeline.features import standardize
+    from pipeline.train import load_best_model, predict_at_threshold, save_best_model
+
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as d:
+        path = str(Path(d) / "m.pkl")
+        save_best_model(path)
+        clf = load_best_model(path)
+        X, y = make_synthetic()
+        Xtr, Xte, _, _ = split(X, y)
+        _, mean, std = standardize(Xtr)
+        Xte_std = (Xte - mean) / std
+        # probabilities live in [0, 1]: 1.1 beats them all, -0.1 loses to none
+        assert set(predict_at_threshold(clf, Xte_std, threshold=1.1)) == {0}
+        assert set(predict_at_threshold(clf, Xte_std, threshold=-0.1)) == {1}
+
+
+def test_cli_threshold_flag_rescores_lr_baseline(tmp_path):
+    """--threshold N adds a logreg_test_<metric>_at_threshold key to the report."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    proc = _run_cli(["--threshold", "0.9"], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert report["threshold"] == 0.9
+    key = f"logreg_test_{report['metric']}_at_threshold"
+    assert key in report
+    # a high threshold on well-separated blobs: recall drops (some positives
+    # fall below 0.9) but the score must still be a sane [0, 1] number
+    assert 0.0 <= report[key] <= 1.0
+
+
+def test_cli_default_threshold_adds_no_extra_keys(tmp_path):
+    """Without --threshold the report shape is unchanged (no threshold key)."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    proc = _run_cli([], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert "threshold" not in report
+    assert not any(k.endswith("_at_threshold") for k in report)
+
+
+def test_cli_predict_honors_threshold(tmp_path):
+    """--predict --threshold N scores the saved model at that cutoff."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    save = _run_cli([], cwd=tmp_path)
+    assert save.returncode == 0, save.stderr
+    model_path = tmp_path / "best_model.pkl"
+    proc = _run_cli(
+        ["--predict", str(model_path), "--metric", "f1", "--threshold", "0.9"],
+        cwd=tmp_path,
+    )
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert report["threshold"] == 0.9
+    # legacy test_acc stays on sklearn's own predictions (unchanged by the flag)
+    from pipeline.features import standardize
+    from pipeline.train import accuracy, load_best_model
+
+    X, y = make_synthetic()
+    Xtr, Xte, _, yte = split(X, y)
+    _, mean, std = standardize(Xtr)
+    clf = load_best_model(str(model_path))
+    assert report["test_acc"] == round(accuracy(yte, clf.predict((Xte - mean) / std)), 4)
