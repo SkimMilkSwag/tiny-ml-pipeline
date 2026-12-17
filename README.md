@@ -37,6 +37,11 @@ python -m pipeline.train --calibration-bins 5
 # The threshold-aware twin is fold_f1s / mean_f1: per-fold F1 on hard
 # predictions, which moves with the cutoff like the headline f1 score
 
+# precision-recall trade-off curve: results['pr_curve'] sweeps the LR
+# baseline's decision cutoff 0.05..0.95 and records (threshold, precision,
+# recall) at each — the data behind a PR curve, with recall monotone
+# non-increasing in the threshold
+
 # train on your own data instead of the synthetic blobs:
 python -m pipeline.train --data path/to/data.csv
 
