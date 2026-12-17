@@ -2648,3 +2648,76 @@ def test_cli_residuals_flag(tmp_path):
     report = json.loads(proc.stdout)
     assert "residuals" in report
     assert len(report["residuals"]) == 150
+
+
+# --- feature-correlation: the linear signal check --------------------------------
+
+
+def test_feature_correlation_values_in_unit_range():
+    """Pearson correlations live in [-1, 1]."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run(feature_correlation=True)
+    assert "feature_correlation" in result
+    for p in result["feature_correlation"]:
+        assert set(p.keys()) == {"feature", "correlation"}
+        assert -1.0 <= p["correlation"] <= 1.0
+
+
+def test_feature_correlation_sorted_by_magnitude():
+    """Entries are sorted by |r| descending — the screening contract."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run(feature_correlation=True)
+    mags = [abs(p["correlation"]) for p in result["feature_correlation"]]
+    assert mags == sorted(mags, reverse=True)
+
+
+def test_feature_correlation_one_entry_per_feature():
+    """One entry per feature column (the synthetic fixture has 2)."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run(feature_correlation=True)
+    assert len(result["feature_correlation"]) == 2
+
+
+def test_feature_correlation_same_seed_reproduces():
+    """Two runs with the same seed produce identical correlations."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    r1 = run(feature_correlation=True, seed=42)
+    r2 = run(feature_correlation=True, seed=42)
+    assert r1["feature_correlation"] == r2["feature_correlation"]
+
+
+def test_feature_correlation_off_by_default():
+    """Without the flag, no feature_correlation key appears."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run()
+    assert "feature_correlation" not in result
+
+
+def test_cli_feature_correlation_flag(tmp_path):
+    """End-to-end: --feature-correlation puts the list in the JSON report."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    proc = _run_cli(["--feature-correlation"], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert "feature_correlation" in report
+    assert len(report["feature_correlation"]) == 2
