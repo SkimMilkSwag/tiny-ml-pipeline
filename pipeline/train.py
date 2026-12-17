@@ -317,12 +317,17 @@ def _export_predictions_csv(path, y_true, y_pred, prob):
             writer.writerow([int(t), int(p), round(float(s), 6)])
 
 
-def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7):
+def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target="label"):
     """End-to-end: load data -> standardize -> train LR (grid-searched), RF, HGB.
 
     With ``data`` (a CSV path) the features and label come from that file;
     otherwise a synthetic two-Gaussian-blob dataset is generated on the fly.
-    LogisticRegression's regularization strength C is grid-searched over
+    ``target`` names the CSV column holding the labels (default ``"label"``) —
+    pass it when your dataset's label column is called something else, e.g.
+    ``run(data="iris.csv", target="species")``. A missing column raises
+    ValueError from :func:`load_csv` rather than silently training on the
+    wrong feature. LogisticRegression's regularization strength C is
+    grid-searched over
     [0.1, 1, 10] and the best value by test accuracy is reported alongside
     train/test scores for all three models (LR baseline, RandomForest, and
     HistGradientBoosting) so they can be compared directly on the same split.
@@ -362,7 +367,7 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7):
     if data:
         from pipeline.load import load_csv
 
-        X, y, feature_names = load_csv(data)
+        X, y, feature_names = load_csv(data, target=target)
     else:
         X, y = make_synthetic(seed=seed if seed is not None else 7)
         feature_names = ("x0", "x1")
@@ -652,6 +657,13 @@ if __name__ == "__main__":
         "produces a different sample/split/fold assignment",
     )
     parser.add_argument(
+        "--target",
+        default="label",
+        help="name of the CSV column holding the labels (default: 'label'); "
+        "use it when your dataset's label column is called something else, "
+        "e.g. --data iris.csv --target species",
+    )
+    parser.add_argument(
         "--threshold",
         type=float,
         default=0.5,
@@ -668,7 +680,7 @@ if __name__ == "__main__":
         if args.data:
             from pipeline.load import load_csv
 
-            X, y, _ = load_csv(args.data)
+            X, y, _ = load_csv(args.data, target=args.target)
         else:
             X, y = make_synthetic(seed=args.seed)
         Xtr, Xte, _, yte = split(X, y, seed=args.seed)
@@ -710,7 +722,7 @@ if __name__ == "__main__":
 
     results = run(
         data=args.data, metric=args.metric, n_folds=args.n_folds,
-        csv_export=args.csv_export, seed=args.seed,
+        csv_export=args.csv_export, seed=args.seed, target=args.target,
     )
     if args.threshold != 0.5:
         # re-score the LR baseline at the requested cutoff (the rest of the
@@ -720,7 +732,7 @@ if __name__ == "__main__":
         if args.data:
             from pipeline.load import load_csv
 
-            Xd, yd, _ = load_csv(args.data)
+            Xd, yd, _ = load_csv(args.data, target=args.target)
         else:
             Xd, yd = make_synthetic(seed=args.seed)
         Xtr_, Xte_, _, yte_ = split(Xd, yd, seed=args.seed)
