@@ -55,6 +55,11 @@ python -m pipeline.train --calibration-bins 5
 # test accuracy: the data behind a learning-curve plot, showing where more
 # data stops buying accuracy
 
+# validation curve: --validation-curve adds results['validation_curve'] — the
+# LR baseline's test accuracy vs regularization C over a log-spaced grid
+# (0.01..100, 8 points): the data behind a validation-curve plot, showing the
+# sweet spot between over- and under-regularization
+
 # train on your own data instead of the synthetic blobs:
 python -m pipeline.train --data path/to/data.csv
 
