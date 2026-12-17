@@ -2721,3 +2721,64 @@ def test_cli_feature_correlation_flag(tmp_path):
     report = json.loads(proc.stdout)
     assert "feature_correlation" in report
     assert len(report["feature_correlation"]) == 2
+
+
+# --- outlier-fraction: the model's self-doubt measure -----------------------------
+
+
+def test_outlier_fraction_in_unit_range():
+    """The uncertain-zone share is a fraction: [0, 1]."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run(outlier_fraction=True)
+    assert "outlier_fraction" in result
+    assert 0.0 <= result["outlier_fraction"] <= 1.0
+
+
+def test_outlier_fraction_small_on_separable_data():
+    """On the well-separated synthetic blobs almost no test point lands in the
+    uncertain zone — the fraction is small (the sanity contract)."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run(outlier_fraction=True)
+    assert result["outlier_fraction"] < 0.2
+
+
+def test_outlier_fraction_same_seed_reproduces():
+    """Two runs with the same seed produce identical fractions."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    r1 = run(outlier_fraction=True, seed=42)
+    r2 = run(outlier_fraction=True, seed=42)
+    assert r1["outlier_fraction"] == r2["outlier_fraction"]
+
+
+def test_outlier_fraction_off_by_default():
+    """Without the flag, no outlier_fraction key appears."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run()
+    assert "outlier_fraction" not in result
+
+
+def test_cli_outlier_fraction_flag(tmp_path):
+    """End-to-end: --outlier-fraction puts the fraction in the JSON report."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    proc = _run_cli(["--outlier-fraction"], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert "outlier_fraction" in report
+    assert 0.0 <= report["outlier_fraction"] <= 1.0
