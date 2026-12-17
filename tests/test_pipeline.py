@@ -2586,3 +2586,65 @@ def test_cli_calibration_curve_flag(tmp_path):
     report = json.loads(proc.stdout)
     assert "calibration_curve" in report
     assert len(report["calibration_curve"]) >= 1
+
+
+# --- residuals: error-analysis data ----------------------------------------------
+
+
+def test_residuals_length_matches_test_split():
+    """One residual per test point — same length as the csv-export rows."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run(residuals=True)
+    assert "residuals" in result
+    # the test split is 30% of 500 samples = 150 points (the repo's fixture)
+    assert len(result["residuals"]) == 150
+
+
+def test_residuals_values_in_unit_range():
+    """Residuals are (label - prob): label in {0,1}, prob in [0,1] -> [-1, 1]."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run(residuals=True)
+    for r in result["residuals"]:
+        assert -1.0 <= r <= 1.0
+
+
+def test_residuals_same_seed_reproduces():
+    """Two runs with the same seed produce identical residuals."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    r1 = run(residuals=True, seed=42)
+    r2 = run(residuals=True, seed=42)
+    assert r1["residuals"] == r2["residuals"]
+
+
+def test_residuals_off_by_default():
+    """Without the flag, no residuals key appears."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run()
+    assert "residuals" not in result
+
+
+def test_cli_residuals_flag(tmp_path):
+    """End-to-end: --residuals puts the list in the JSON report."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    proc = _run_cli(["--residuals"], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert "residuals" in report
+    assert len(report["residuals"]) == 150
