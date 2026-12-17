@@ -35,6 +35,17 @@ python -m pipeline.train --predict best_model.pkl
 `0`/`1` values. The feature names flow through into the importance report, so
 you get a ranked list for your own dataset.
 
+When your label column is called something else, say so with `--target` —
+otherwise the loader looks for `label` and fails loudly on a missing column:
+
+```bash
+python -m pipeline.train --data iris.csv --target species
+```
+
+In the library it's `run(data="iris.csv", target="species")`. A typo'd name
+raises `ValueError: target column 'species' not in header [...]` instead of
+silently training on the wrong feature.
+
 `--metric` (default `accuracy`) switches the per-model evaluation to `f1` or
 `roc_auc`. Accuracy and F1 score hard 0/1 predictions; ROC-AUC scores the model's
 continuous output (probability of the positive class), so it does not depend on
