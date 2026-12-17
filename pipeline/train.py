@@ -524,7 +524,7 @@ def _export_importances_csv(path, importances):
 
 def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target="label",
         export_importances=None, npz_export=None, calibration_bins_n=0,
-        learning_curve=False):
+        learning_curve=False, validation_curve=False):
     """End-to-end: load data -> standardize -> train LR (grid-searched), RF, HGB.
 
     With ``data`` (a CSV path) the features and label come from that file;
@@ -580,6 +580,11 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
     LR baseline refit on 10%..100% of the training data (10 points), each with
     its test accuracy — the data behind a learning-curve plot, showing where
     more data stops buying accuracy.
+
+    ``validation_curve`` (default False) adds ``results["validation_curve"]``:
+    the LR baseline's test accuracy vs regularization C over a log-spaced grid
+    (0.01..100, 8 points) — the data behind a validation-curve plot, showing
+    the sweet spot between over- and under-regularization.
 
     ``seed`` controls every RNG in the run: the synthetic-data generator, the
     train/test split shuffle, and the stratified CV fold shuffles (default 7,
@@ -677,6 +682,22 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
         "best_C": best_c,
         "best_test_acc": best_acc,
     }
+
+    # Validation curve: the LR baseline's test score vs regularization C over
+    # a wider log-spaced grid (0.01..100, 8 points). The data behind a
+    # validation-curve plot — where too little regularization (small C, heavy
+    # penalty) and too much (large C, near-unregularized) both hurt, with the
+    # sweet spot between them.
+    if validation_curve:
+        from sklearn.linear_model import LogisticRegression as _LRVC
+
+        vc_grid = [round(0.01 * 10 ** (i * 4 / 7), 4) for i in range(8)]  # 0.01..100 log-spaced
+        vc_points = []
+        for c in vc_grid:
+            vc_clf = _LRVC(C=c, max_iter=1000).fit(Xtr, ytr)
+            vc_acc = round(accuracy(yte, vc_clf.predict(Xte)), 4)
+            vc_points.append({"C": c, "test_acc": vc_acc})
+        results["validation_curve"] = vc_points
 
     clf_lr = best_clf
     lr_train, lr_test = _metric_scores(clf_lr, Xtr, ytr, Xte, yte)
@@ -1055,6 +1076,13 @@ if __name__ == "__main__":
         "accuracy — the data behind a learning-curve plot",
     )
     parser.add_argument(
+        "--validation-curve",
+        action="store_true",
+        help="add results['validation_curve']: the LR baseline's test accuracy "
+        "vs regularization C over a log-spaced grid (0.01..100, 8 points) — "
+        "the data behind a validation-curve plot",
+    )
+    parser.add_argument(
         "--threshold",
         type=float,
         default=0.5,
@@ -1134,6 +1162,7 @@ if __name__ == "__main__":
         export_importances=args.export_importances, npz_export=args.npz_export,
         calibration_bins_n=args.calibration_bins,
         learning_curve=args.learning_curve,
+        validation_curve=args.validation_curve,
     )
     if args.threshold != 0.5:
         # re-score the LR baseline at the requested cutoff (the rest of the
