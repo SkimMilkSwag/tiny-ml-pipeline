@@ -774,6 +774,7 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
     # CV and save/load share the grid-search winner fitted above — no refit.
     cv_scores: list[float] = []
     cv_aucs: list[float] = []
+    cv_f1s: list[float] = []
     for tr_idx, va_idx in _stratified_folds(ytr, n_folds, seed=seed if seed is not None else 7):
         fold_clf = LogisticRegression(C=best_c, max_iter=1000).fit(
             Xtr[tr_idx], ytr[tr_idx]
@@ -782,6 +783,10 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
         # threshold-free generalization estimate: the fold's ROC AUC on the
         # continuous positive-class score (same source roc_auc ranks against)
         cv_aucs.append(round(roc_auc_score(ytr[va_idx], _model_scores(fold_clf, Xtr[va_idx])), 4))
+        # threshold-aware twin of fold_accs: the fold's F1 on hard predictions.
+        # Unlike the AUC it moves with --threshold, which is the point — it
+        # measures generalization at the cutoff the report actually uses.
+        cv_f1s.append(round(f1_score(ytr[va_idx], fold_clf.predict(Xtr[va_idx])), 4))
     results["logreg_cv"] = {
         "n_folds": n_folds,
         "fold_accs": cv_scores,
@@ -792,6 +797,10 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
         # not move when --threshold does.
         "fold_aucs": cv_aucs,
         "mean_auc": round(sum(cv_aucs) / len(cv_aucs), 4),
+        # threshold-aware twin: per-fold F1 + its mean. Moves with the cutoff
+        # like the headline f1 score — generalization at the cutoff used.
+        "fold_f1s": cv_f1s,
+        "mean_f1": round(sum(cv_f1s) / len(cv_f1s), 4),
     }
 
     # Persist the winner to a default artifact so a script can predict against
