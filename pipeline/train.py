@@ -773,15 +773,25 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
 
     # CV and save/load share the grid-search winner fitted above — no refit.
     cv_scores: list[float] = []
+    cv_aucs: list[float] = []
     for tr_idx, va_idx in _stratified_folds(ytr, n_folds, seed=seed if seed is not None else 7):
         fold_clf = LogisticRegression(C=best_c, max_iter=1000).fit(
             Xtr[tr_idx], ytr[tr_idx]
         )
         cv_scores.append(round(accuracy(ytr[va_idx], fold_clf.predict(Xtr[va_idx])), 4))
+        # threshold-free generalization estimate: the fold's ROC AUC on the
+        # continuous positive-class score (same source roc_auc ranks against)
+        cv_aucs.append(round(roc_auc_score(ytr[va_idx], _model_scores(fold_clf, Xtr[va_idx])), 4))
     results["logreg_cv"] = {
         "n_folds": n_folds,
         "fold_accs": cv_scores,
         "mean_acc": round(sum(cv_scores) / len(cv_scores), 4),
+        # threshold-free twin of fold_accs: per-fold ROC AUC + its mean. The
+        # AUC reads the continuous score, so it measures ranking quality
+        # independent of the 0.5 cutoff — a generalization estimate that does
+        # not move when --threshold does.
+        "fold_aucs": cv_aucs,
+        "mean_auc": round(sum(cv_aucs) / len(cv_aucs), 4),
     }
 
     # Persist the winner to a default artifact so a script can predict against
