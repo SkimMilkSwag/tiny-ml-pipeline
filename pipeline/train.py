@@ -524,7 +524,8 @@ def _export_importances_csv(path, importances):
 
 def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target="label",
         export_importances=None, npz_export=None, calibration_bins_n=0,
-        learning_curve=False, validation_curve=False, calibration_curve=False):
+        learning_curve=False, validation_curve=False, calibration_curve=False,
+        residuals=False):
     """End-to-end: load data -> standardize -> train LR (grid-searched), RF, HGB.
 
     With ``data`` (a CSV path) the features and label come from that file;
@@ -805,6 +806,16 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
             roc_curve.append({"threshold": t, "fpr": round(fpr, 4),
                               "tpr": round(tpr, 4)})
         results["roc_curve"] = roc_curve
+
+    # Residuals for error analysis: the LR baseline's test-split residuals —
+    # (true label) - (predicted probability), one per test point. Positive =
+    # under-predicted (truth 1, model said low prob); negative = over-predicted.
+    # The JSON-serialisable list a downstream notebook plots against index to
+    # find the worst-called points — the error-analysis twin of --csv-export.
+    if residuals:
+        lr_scores_te = _model_scores(clf_lr, Xte)
+        resid = (yte - lr_scores_te).tolist()
+        results["residuals"] = [round(r, 4) for r in resid]
 
     # Calibration decomposition of the Brier score: reliability-bin data for
     # the LR baseline (where the miscalibration lives, not just how much).
@@ -1117,6 +1128,16 @@ if __name__ == "__main__":
         "probability vs observed positive frequency",
     )
     parser.add_argument(
+        "--residuals",
+        action="store_true",
+        help="add results['residuals']: the LR baseline's test-split residuals "
+        "(true label - predicted probability), one per test point, for error "
+        "analysis — positive = under-predicted, negative = over-predicted. "
+        "The JSON-serialisable list a notebook plots against index to find "
+        "the worst-called points (default off)",
+    )
+
+    parser.add_argument(
         "--threshold",
         type=float,
         default=0.5,
@@ -1198,6 +1219,7 @@ if __name__ == "__main__":
         learning_curve=args.learning_curve,
         validation_curve=args.validation_curve,
         calibration_curve=args.calibration_curve,
+        residuals=args.residuals,
     )
     if args.threshold != 0.5:
         # re-score the LR baseline at the requested cutoff (the rest of the
