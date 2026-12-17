@@ -50,6 +50,11 @@ python -m pipeline.train --calibration-bins 5
 # holds one confusion matrix per CV fold — which cells carry the errors, not
 # just how many (diagonal-dominant on separable data)
 
+# learning curve: --learning-curve adds results['learning_curve'] — the LR
+# baseline refit on 10%..100% of the training data (10 points), each with its
+# test accuracy: the data behind a learning-curve plot, showing where more
+# data stops buying accuracy
+
 # train on your own data instead of the synthetic blobs:
 python -m pipeline.train --data path/to/data.csv
 
