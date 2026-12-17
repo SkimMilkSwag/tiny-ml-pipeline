@@ -180,6 +180,43 @@ def softmax_auc(y_true, y_prob):
     return float(sum(aucs) / len(aucs))
 
 
+def calibration_bins(y_true, y_prob, n_bins=10):
+    """Decompose the Brier score into reliability bins (calibration curve data).
+
+    Splits ``[0, 1)`` into ``n_bins`` equal-width bins; for each bin that has
+    samples, returns ``(lo, hi, count, mean_prob, observed_freq, brier_part)``:
+    the bin's probability range, how many samples landed in it, the mean
+    predicted probability, the observed positive rate, and that bin's
+    contribution to the overall Brier score (mean squared error within the
+    bin, weighted by count). Samples with ``p == 1.0`` fall into the last bin.
+
+    The point: a perfectly calibrated model has ``mean_prob == observed_freq``
+    in every non-empty bin (zero per-bin error), so this turns one Brier
+    number into the data behind a reliability diagram — where the miscalibration
+    lives becomes visible instead of averaged away. Raises ValueError on empty
+    input or ``n_bins < 1``, like the other metric helpers.
+    """
+    pairs = list(zip(y_true, y_prob))
+    if not pairs:
+        raise ValueError("calibration_bins needs at least one sample")
+    if n_bins < 1:
+        raise ValueError(f"n_bins must be >= 1 (got {n_bins})")
+    width = 1.0 / n_bins
+    bins: dict[int, list[tuple[float, int]]] = {}
+    for t, p in pairs:
+        idx = min(int(float(p) / width), n_bins - 1)  # p==1.0 -> last bin
+        bins.setdefault(idx, []).append((float(p), int(t)))
+    out = []
+    for idx in sorted(bins):
+        rows = bins[idx]
+        lo, hi = idx * width, (idx + 1) * width
+        mean_prob = sum(p for p, _ in rows) / len(rows)
+        observed = sum(t for _, t in rows) / len(rows)
+        brier_part = sum((p - t) ** 2 for p, t in rows) / len(rows)
+        out.append((lo, hi, len(rows), mean_prob, observed, brier_part))
+    return out
+
+
 def brier_score(y_true, y_prob):
     """Mean squared error between the positive-class probability and the label.
 
@@ -486,7 +523,7 @@ def _export_importances_csv(path, importances):
 
 
 def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target="label",
-        export_importances=None, npz_export=None):
+        export_importances=None, npz_export=None, calibration_bins_n=0):
     """End-to-end: load data -> standardize -> train LR (grid-searched), RF, HGB.
 
     With ``data`` (a CSV path) the features and label come from that file;
@@ -530,6 +567,13 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
     ``predicted_label``, ``prob_positive``) — the numpy twin of ``csv_export``
     for downstream numpy consumers that would rather ``np.load`` than parse
     CSV. Same echo-back contract: ``results["npz_export"]``.
+
+    ``calibration_bins_n`` (default 0 = off) decomposes the LR baseline's Brier
+    score into reliability bins: ``results["calibration_bins"]`` is a list of
+    per-bin dicts (``lo``, ``hi``, ``count``, ``mean_prob``, ``observed_freq``,
+    ``brier_part``) — the data behind a reliability diagram. A perfectly
+    calibrated model has ``mean_prob == observed_freq`` in every bin; where
+    they diverge is where the miscalibration lives.
 
     ``seed`` controls every RNG in the run: the synthetic-data generator, the
     train/test split shuffle, and the stratified CV fold shuffles (default 7,
@@ -697,6 +741,18 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
         results["logreg_precision"] = round(prec, 4)
         results["logreg_recall"] = round(rec, 4)
         results["logreg_specificity"] = round(specificity(yte, clf_lr.predict(Xte)), 4)
+
+    # Calibration decomposition of the Brier score: reliability-bin data for
+    # the LR baseline (where the miscalibration lives, not just how much).
+    if calibration_bins_n:
+        lr_scores = _model_scores(clf_lr, Xte)
+        results["calibration_bins"] = [
+            {"lo": round(lo, 4), "hi": round(hi, 4), "count": n,
+             "mean_prob": round(mp, 4), "observed_freq": round(of, 4),
+             "brier_part": round(bp, 4)}
+            for lo, hi, n, mp, of, bp in calibration_bins(yte, lr_scores,
+                                                          n_bins=calibration_bins_n)
+        ]
 
     # Optional prediction dump: the same test-split outputs as the confusion
     # matrix above, written out as CSV for downstream tools (spreadsheet
@@ -899,6 +955,16 @@ if __name__ == "__main__":
         "numpy consumers; training mode only — --predict skips it",
     )
     parser.add_argument(
+        "--calibration-bins",
+        type=int,
+        default=0,
+        metavar="N",
+        help="decompose the LR baseline's Brier score into N reliability bins "
+        "(results['calibration_bins']: per-bin lo/hi/count/mean_prob/"
+        "observed_freq/brier_part — the data behind a reliability diagram); "
+        "0 (default) skips it",
+    )
+    parser.add_argument(
         "--threshold",
         type=float,
         default=0.5,
@@ -976,6 +1042,7 @@ if __name__ == "__main__":
         data=args.data, metric=args.metric, n_folds=args.n_folds,
         csv_export=args.csv_export, seed=args.seed, target=args.target,
         export_importances=args.export_importances, npz_export=args.npz_export,
+        calibration_bins_n=args.calibration_bins,
     )
     if args.threshold != 0.5:
         # re-score the LR baseline at the requested cutoff (the rest of the
