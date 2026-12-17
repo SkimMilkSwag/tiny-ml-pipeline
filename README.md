@@ -72,6 +72,11 @@ python -m pipeline.train --calibration-bins 5
 # notebook plots against index to find the worst-called points — the
 # error-analysis twin of --csv-export
 
+# feature correlation: --feature-correlation adds results['feature_correlation']
+# — the Pearson correlation of each feature with the label (training split),
+# sorted by |r| descending. The linear signal check: a feature with r ~ 0 has
+# no LINEAR relationship with the label even if the trees split on it
+
 # train on your own data instead of the synthetic blobs:
 python -m pipeline.train --data path/to/data.csv
 
