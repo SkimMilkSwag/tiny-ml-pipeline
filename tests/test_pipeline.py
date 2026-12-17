@@ -2358,3 +2358,79 @@ def test_cli_confusion_cv_in_report(tmp_path):
     report = json.loads(proc.stdout)
     cms = report["logreg_cv"]["fold_confusion_matrices"]
     assert len(cms) == report["logreg_cv"]["n_folds"]
+
+
+# --- learning-curve: test score vs training-set fraction -------------------------
+
+
+def test_learning_curve_has_ten_points():
+    """The curve sweeps 0.1..1.0 in 0.1 steps — 10 points."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run(learning_curve=True)
+    lc = result["learning_curve"]
+    assert len(lc) == 10
+    assert lc[0]["train_fraction"] == 0.1
+    assert lc[-1]["train_fraction"] == 1.0
+
+
+def test_learning_curve_scores_improve_or_hold():
+    """On the separable synthetic blobs, more data never hurts: the last
+    point's accuracy is >= the first point's."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    lc = run(learning_curve=True)["learning_curve"]
+    assert lc[-1]["test_acc"] >= lc[0]["test_acc"]
+
+
+def test_learning_curve_same_seed_reproduces():
+    """Two runs with the same seed produce identical curves."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    r1 = run(learning_curve=True, seed=42)
+    r2 = run(learning_curve=True, seed=42)
+    assert r1["learning_curve"] == r2["learning_curve"]
+
+
+def test_learning_curve_n_train_matches_fraction():
+    """Each point's n_train is the fraction of the training set."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    lc = run(learning_curve=True)["learning_curve"]
+    n_full = lc[-1]["n_train"]
+    for pt in lc:
+        expected = max(2, int(round(n_full * pt["train_fraction"])))
+        assert abs(pt["n_train"] - expected) <= 1
+
+
+def test_learning_curve_off_by_default():
+    """Without the flag, no learning_curve key appears."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run()
+    assert "learning_curve" not in result
+
+
+def test_cli_learning_curve_flag(tmp_path):
+    """End-to-end: --learning-curve puts the curve in the JSON report."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    proc = _run_cli(["--learning-curve"], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert "learning_curve" in report
+    assert len(report["learning_curve"]) == 10
