@@ -742,6 +742,20 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
         results["logreg_recall"] = round(rec, 4)
         results["logreg_specificity"] = round(specificity(yte, clf_lr.predict(Xte)), 4)
 
+        # Precision-recall trade-off curve: sweep the decision cutoff from
+        # 0.05 to 0.95 and record (threshold, precision, recall) at each. The
+        # data behind a PR curve — where raising the cutoff buys precision at
+        # the cost of recall becomes visible as a monotone trade-off instead
+        # of two numbers at one arbitrary point.
+        lr_scores = _model_scores(clf_lr, Xte)
+        pr_curve = []
+        for t in [round(0.05 * i, 2) for i in range(1, 20)]:  # 0.05 .. 0.95
+            preds_t = [1 if s >= t else 0 for s in lr_scores]
+            p_t, r_t = precision_recall(yte, preds_t)
+            pr_curve.append({"threshold": t, "precision": round(p_t, 4),
+                             "recall": round(r_t, 4)})
+        results["pr_curve"] = pr_curve
+
     # Calibration decomposition of the Brier score: reliability-bin data for
     # the LR baseline (where the miscalibration lives, not just how much).
     if calibration_bins_n:
