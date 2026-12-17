@@ -60,6 +60,12 @@ python -m pipeline.train --calibration-bins 5
 # (0.01..100, 8 points): the data behind a validation-curve plot, showing the
 # sweet spot between over- and under-regularization
 
+# calibration curve: --calibration-curve adds results['calibration_curve'] —
+# the reliability diagram data at 10 equal-spacing cutoffs (0.05..0.95): per
+# bin, mean predicted probability vs observed positive frequency. A perfectly
+# calibrated model lands on the diagonal; where it doesn't is where the
+# miscalibration lives (the plot-twin of --calibration-bins)
+
 # train on your own data instead of the synthetic blobs:
 python -m pipeline.train --data path/to/data.csv
 
