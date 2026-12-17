@@ -27,6 +27,10 @@ python -m pipeline.train
 python -m pipeline.train --npz-export preds.npz
 # keys: true_label, predicted_label, prob_positive (same rows/order as --csv-export)
 
+# decompose the Brier score into reliability bins (calibration curve data):
+python -m pipeline.train --calibration-bins 5
+# results['calibration_bins']: per-bin lo/hi/count/mean_prob/observed_freq/brier_part
+
 # train on your own data instead of the synthetic blobs:
 python -m pipeline.train --data path/to/data.csv
 
