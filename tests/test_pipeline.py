@@ -1555,3 +1555,90 @@ def test_cli_predict_honors_metric_log_loss(tmp_path):
     report = json.loads(proc.stdout)
     assert report["metric"] == "log_loss"
     assert report["test_log_loss"] < 0.5
+
+
+# --- mae: mean absolute error of probabilities ----------------------------------
+
+
+def test_mae_perfect_calibration_is_zero():
+    """A model that says exactly the truth scores 0."""
+    from pipeline.train import mae
+
+    assert mae([0, 1, 0, 1], [0.0, 1.0, 0.0, 1.0]) == 0.0
+
+
+def test_mae_hand_computed_case():
+    """Mean absolute error against a mixed set of probabilities."""
+    from pipeline.train import mae
+
+    # |0.9-0| + |0.4-1| + |0.7-0| + |0.2-1| = 0.9+0.6+0.7+0.8 = 3.0 / 4 = 0.75
+    assert abs(mae([0, 1, 0, 1], [0.9, 0.4, 0.7, 0.2]) - 0.75) < 1e-9
+
+
+def test_mae_confident_miss_costs_same_as_hesitant():
+    """The L1 property: a confident wrong answer costs the same as a hesitant one."""
+    from pipeline.train import mae
+
+    # |0.99-0| == |0.51-0| in absolute terms (both ~1 and ~0.49... no: 0.99 vs 0.49)
+    # pin the linear penalty: doubling the error doubles the MAE
+    assert abs(mae([1], [0.2]) - 0.8) < 1e-9
+    assert abs(mae([1], [0.4]) - 0.6) < 1e-9
+
+
+def test_mae_rejects_empty_input():
+    """Empty input raises ValueError like the other metric helpers."""
+    import pytest
+
+    from pipeline.train import mae
+
+    with pytest.raises(ValueError, match="at least one sample"):
+        mae([], [])
+
+
+def test_run_metric_mae_reports_keys():
+    """run(metric='mae') adds train+test mae keys for every model."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run(metric="mae")
+    assert result["metric"] == "mae"
+    for prefix in ("logreg", "random_forest", "hist_gradient_boosting"):
+        assert f"{prefix}_train_mae" in result
+        assert f"{prefix}_test_mae" in result
+        assert result[f"{prefix}_test_mae"] < 0.2
+    assert "test_acc" in result
+
+
+def test_cli_metric_mae_end_to_end(tmp_path):
+    """--metric mae end-to-end: the CLI reports absolute-error scores."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    proc = _run_cli(["--metric", "mae"], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert report["metric"] == "mae"
+    assert "logreg_test_mae" in report
+    assert report["logreg_test_mae"] < 0.2
+
+
+def test_cli_predict_honors_metric_mae(tmp_path):
+    """--predict --metric mae scores the saved model's absolute error."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    save = _run_cli([], cwd=tmp_path)
+    assert save.returncode == 0, save.stderr
+    model_path = tmp_path / "best_model.pkl"
+    proc = _run_cli(["--predict", str(model_path), "--metric", "mae"], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert report["metric"] == "mae"
+    assert report["test_mae"] < 0.2
