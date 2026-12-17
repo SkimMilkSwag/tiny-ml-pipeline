@@ -1642,3 +1642,91 @@ def test_cli_predict_honors_metric_mae(tmp_path):
     report = json.loads(proc.stdout)
     assert report["metric"] == "mae"
     assert report["test_mae"] < 0.2
+
+
+# --- precision/recall: the diagnostic behind F1 ---------------------------------
+
+
+def test_precision_recall_hand_computed_counts():
+    """Precision and recall from a hand-built confusion matrix."""
+    from pipeline.train import precision_recall
+
+    # TP=2, FP=1, FN=1 -> precision 2/3, recall 2/3
+    p, r = precision_recall([1, 1, 0, 1], [1, 1, 1, 0])
+    assert abs(p - 2 / 3) < 1e-9
+    assert abs(r - 2 / 3) < 1e-9
+
+
+def test_precision_recall_all_positive_predictions_gives_recall_one():
+    """Predicting every sample positive catches all positives (recall 1)."""
+    from pipeline.train import precision_recall
+
+    p, r = precision_recall([0, 1, 0, 1], [1, 1, 1, 1])
+    assert r == 1.0
+    assert abs(p - 0.5) < 1e-9  # half the positive predictions are wrong
+
+
+def test_precision_recall_no_positive_predictions_gives_precision_zero():
+    """Never predicting the positive class: precision 0 (empty denominator)."""
+    from pipeline.train import precision_recall
+
+    p, r = precision_recall([0, 1, 0, 1], [0, 0, 0, 0])
+    assert p == 0.0
+    assert r == 0.0
+
+
+def test_precision_recall_perfect_predictions():
+    """A perfect model: precision and recall both 1."""
+    from pipeline.train import precision_recall
+
+    p, r = precision_recall([0, 1, 0, 1], [0, 1, 0, 1])
+    assert (p, r) == (1.0, 1.0)
+
+
+def test_run_reports_logreg_precision_recall():
+    """run() adds logreg_precision / logreg_recall for binary problems."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run()
+    assert "logreg_precision" in result
+    assert "logreg_recall" in result
+    # well-separated blobs: the baseline should be near-perfect on both
+    assert result["logreg_precision"] > 0.85
+    assert result["logreg_recall"] > 0.85
+
+
+def test_run_multi_class_skips_precision_recall_keys(tmp_path):
+    """A multi-class target has no single positive class: keys are skipped."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    p = _write_csv(
+        tmp_path,
+        [
+            ["x", "y", "label"],
+            *[["0.1", "0.2", "0"]] * 20 + [["2.0", "2.1", "1"]] * 20
+            + [["4.0", "3.9", "2"]] * 20,
+        ],
+    )
+    result = run(data=str(p))
+    assert "logreg_precision" not in result
+    assert "logreg_recall" not in result
+
+
+def test_cli_reports_precision_recall(tmp_path):
+    """End-to-end: the CLI's JSON report carries the precision/recall keys."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    proc = _run_cli([], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert "logreg_precision" in report
+    assert "logreg_recall" in report
+    assert report["logreg_precision"] > 0.85
