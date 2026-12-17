@@ -2042,3 +2042,69 @@ def test_cli_auc_cv_in_report(tmp_path):
     report = json.loads(proc.stdout)
     cv = report["logreg_cv"]
     assert "fold_aucs" in cv and "mean_auc" in cv
+
+
+# --- f1-cv: threshold-aware generalization estimate ------------------------------
+
+
+def test_f1_cv_fold_f1s_in_unit_interval():
+    """Every fold F1 is a valid score in [0, 1]."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run()
+    cv = result["logreg_cv"]
+    assert "fold_f1s" in cv and "mean_f1" in cv
+    assert len(cv["fold_f1s"]) == cv["n_folds"]
+    for f in cv["fold_f1s"]:
+        assert 0.0 <= f <= 1.0
+    assert 0.0 <= cv["mean_f1"] <= 1.0
+
+
+def test_f1_cv_same_seed_reproduces():
+    """Two runs with the same seed produce identical fold F1s."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    r1 = run(seed=42)
+    r2 = run(seed=42)
+    assert r1["logreg_cv"]["fold_f1s"] == r2["logreg_cv"]["fold_f1s"]
+    assert r1["logreg_cv"]["mean_f1"] == r2["logreg_cv"]["mean_f1"]
+
+
+def test_f1_cv_multi_class_does_not_crash(tmp_path):
+    """A 3-class target still produces fold F1s (binary F1 per fold)."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    p = _write_csv(
+        tmp_path,
+        [
+            ["x", "y", "label"],
+            *[["0.1", "0.2", "0"]] * 20 + [["2.0", "2.1", "1"]] * 20
+            + [["4.0", "3.9", "2"]] * 20,
+        ],
+    )
+    result = run(data=str(p))
+    cv = result["logreg_cv"]
+    assert len(cv["fold_f1s"]) == cv["n_folds"]
+    for f in cv["fold_f1s"]:
+        assert 0.0 <= f <= 1.0
+
+
+def test_cli_f1_cv_in_report(tmp_path):
+    """End-to-end: the JSON report carries fold_f1s / mean_f1."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    proc = _run_cli([], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    cv = report["logreg_cv"]
+    assert "fold_f1s" in cv and "mean_f1" in cv
