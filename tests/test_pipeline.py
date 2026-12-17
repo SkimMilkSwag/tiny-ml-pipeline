@@ -2192,3 +2192,86 @@ def test_cli_pr_curve_in_report(tmp_path):
     report = json.loads(proc.stdout)
     assert "pr_curve" in report
     assert len(report["pr_curve"]) == 19
+
+
+# --- roc-curve: the ranking-quality twin of the pr-curve -------------------------
+
+
+def test_roc_curve_has_twenty_points():
+    """The curve sweeps 0.05..1.00 in 0.05 steps — 20 points."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run()
+    curve = result["roc_curve"]
+    assert len(curve) == 20
+    assert curve[0]["threshold"] == 0.05
+    assert curve[-1]["threshold"] == 1.0
+
+
+def test_roc_curve_tpr_monotone_non_increasing():
+    """Raising the cutoff never increases TPR — fewer positives predicted."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    tprs = [pt["tpr"] for pt in run()["roc_curve"]]
+    for i in range(len(tprs) - 1):
+        assert tprs[i] >= tprs[i + 1] - 1e-9
+
+
+def test_roc_curve_values_in_unit_interval():
+    """Every FPR/TPR on the curve is a valid rate in [0, 1]."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    for pt in run()["roc_curve"]:
+        assert set(pt.keys()) == {"threshold", "fpr", "tpr"}
+        assert 0.0 <= pt["fpr"] <= 1.0
+        assert 0.0 <= pt["tpr"] <= 1.0
+
+
+def test_roc_curve_first_point_is_perfect_recall():
+    """At the lowest cutoff (0.05) almost everything is predicted positive:
+    TPR is 1.0 (all positives caught) while FPR reflects the false-alarm rate."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    curve = run()["roc_curve"]
+    assert curve[0]["tpr"] == 1.0
+
+
+def test_roc_curve_multi_class_skipped(tmp_path):
+    """A multi-class target has no single positive class: key is skipped."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    p = _write_csv(
+        tmp_path,
+        [
+            ["x", "y", "label"],
+            *[["0.1", "0.2", "0"]] * 20 + [["2.0", "2.1", "1"]] * 20
+            + [["4.0", "3.9", "2"]] * 20,
+        ],
+    )
+    result = run(data=str(p))
+    assert "roc_curve" not in result
+
+
+def test_cli_roc_curve_in_report(tmp_path):
+    """End-to-end: the JSON report carries the roc_curve list."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    proc = _run_cli([], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert "roc_curve" in report
+    assert len(report["roc_curve"]) == 20
