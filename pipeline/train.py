@@ -230,6 +230,28 @@ def log_loss(y_true, y_prob, eps=1e-15):
     return float(total / len(pairs))
 
 
+def mae(y_true, y_prob):
+    """Mean absolute error between the positive-class probability and the label.
+
+    ``MAE = mean(|p_i - t_i|)`` over every sample: the L1 twin of the Brier
+    score (which squares the same error). 0 for a perfectly calibrated model;
+    unlike Brier it penalizes every miss linearly, so a confident wrong answer
+    costs exactly as much as a hesitant one — which is sometimes what you want
+    when outliers shouldn't dominate the average.
+
+    Binary only: ``y_prob`` is the positive-class probability per sample,
+    ``y_true`` the 0/1 labels. Raises ValueError on empty input, like the other
+    metric helpers raise on degenerate input.
+    """
+    pairs = list(zip(y_true, y_prob))
+    if not pairs:
+        raise ValueError("mae needs at least one sample")
+    total = 0.0
+    for t, p in pairs:
+        total += abs(float(p) - int(t))
+    return float(total / len(pairs))
+
+
 METRICS = {
     "accuracy": accuracy,
     "f1": f1_score,
@@ -238,6 +260,7 @@ METRICS = {
     "softmax_auc": softmax_auc,
     "brier": brier_score,
     "log_loss": log_loss,
+    "mae": mae,
 }
 """Registry of evaluation metrics by name; ``run(metric=...)`` looks them up here.
 
@@ -492,6 +515,11 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
             return (
                 round(log_loss(ytr_, _model_scores(model, Xtr_)), 4),
                 round(log_loss(yte_, _model_scores(model, Xte_)), 4),
+            )
+        if metric == "mae":
+            return (
+                round(mae(ytr_, _model_scores(model, Xtr_)), 4),
+                round(mae(yte_, _model_scores(model, Xte_)), 4),
             )
         return (
             round(METRICS[metric](ytr_, model.predict(Xtr_)), 4),
@@ -810,6 +838,8 @@ if __name__ == "__main__":
             score = round(brier_score(yte, _model_scores(clf, Xte)), 4)
         elif args.metric == "log_loss":
             score = round(log_loss(yte, _model_scores(clf, Xte)), 4)
+        elif args.metric == "mae":
+            score = round(mae(yte, _model_scores(clf, Xte)), 4)
         else:
             preds = (
                 predict_at_threshold(clf, Xte, threshold=args.threshold)
