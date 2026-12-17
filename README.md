@@ -18,8 +18,14 @@ pip install -e .
 python -m pipeline.train
 # stderr: the test-split confusion matrix for the logistic-regression baseline
 # stdout: {"train_acc": 1.0, "test_acc": 1.0, ..., "confusion_matrix": [[a, b], [c, d]]}
-# binary runs also report logreg_precision / logreg_recall at the 0.5 cutoff —
-# the diagnostic behind the F1 number (which error type dominates)
+# binary runs also report logreg_precision / logreg_recall / logreg_specificity
+# at the 0.5 cutoff — the diagnostics behind the F1 number (which error type
+# dominates: over-prediction shows as low precision, under-prediction as low
+# recall, over-conservatism as low specificity)
+
+# dump the LR baseline's test-split predictions as .npz for numpy consumers:
+python -m pipeline.train --npz-export preds.npz
+# keys: true_label, predicted_label, prob_positive (same rows/order as --csv-export)
 
 # train on your own data instead of the synthetic blobs:
 python -m pipeline.train --data path/to/data.csv
