@@ -1466,3 +1466,91 @@ def test_cli_predict_honors_metric_brier(tmp_path):
     report = json.loads(proc.stdout)
     assert report["metric"] == "brier"
     assert report["test_brier"] < 0.2
+
+
+# --- log_loss: cross-entropy calibration score ----------------------------------
+
+
+def test_log_loss_perfect_calibration_is_zero():
+    """A model that says exactly the truth scores 0 (up to the eps clamp)."""
+    from pipeline.train import log_loss
+
+    assert abs(log_loss([0, 1, 0, 1], [0.0, 1.0, 0.0, 1.0])) < 1e-6
+
+
+def test_log_loss_confident_miss_is_large():
+    """A probability of ~0 on a true positive blows up (vs Brier's cap of 1)."""
+    from pipeline.train import log_loss
+
+    # p=0.001 on a true positive: -log(0.001) ~ 6.9 — far above Brier's 1.0 cap
+    assert log_loss([1], [0.001]) > 6.0
+
+
+def test_log_loss_hand_computed_case():
+    """Cross-entropy against a mixed set of probabilities."""
+    import math
+
+    from pipeline.train import log_loss
+
+    # -[log(0.8) + log(0.6) + log(0.3) + log(0.9)] / 4
+    expected = -(math.log(0.8) + math.log(0.6) + math.log(0.3) + math.log(0.9)) / 4
+    assert abs(log_loss([1, 1, 0, 0], [0.8, 0.6, 0.7, 0.1]) - expected) < 1e-9
+
+
+def test_log_loss_rejects_empty_input():
+    """Empty input raises ValueError like the other metric helpers."""
+    import pytest
+
+    from pipeline.train import log_loss
+
+    with pytest.raises(ValueError, match="at least one sample"):
+        log_loss([], [])
+
+
+def test_run_metric_log_loss_reports_keys():
+    """run(metric='log_loss') adds train+test log_loss keys for every model."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run(metric="log_loss")
+    assert result["metric"] == "log_loss"
+    for prefix in ("logreg", "random_forest", "hist_gradient_boosting"):
+        assert f"{prefix}_train_log_loss" in result
+        assert f"{prefix}_test_log_loss" in result
+        assert result[f"{prefix}_test_log_loss"] < 0.5
+    assert "test_acc" in result
+
+
+def test_cli_metric_log_loss_end_to_end(tmp_path):
+    """--metric log_loss end-to-end: the CLI reports cross-entropy scores."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    proc = _run_cli(["--metric", "log_loss"], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert report["metric"] == "log_loss"
+    assert "logreg_test_log_loss" in report
+    assert report["logreg_test_log_loss"] < 0.5
+
+
+def test_cli_predict_honors_metric_log_loss(tmp_path):
+    """--predict --metric log_loss scores the saved model's cross-entropy."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    save = _run_cli([], cwd=tmp_path)
+    assert save.returncode == 0, save.stderr
+    model_path = tmp_path / "best_model.pkl"
+    proc = _run_cli(["--predict", str(model_path), "--metric", "log_loss"], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert report["metric"] == "log_loss"
+    assert report["test_log_loss"] < 0.5
