@@ -18,6 +18,8 @@ pip install -e .
 python -m pipeline.train
 # stderr: the test-split confusion matrix for the logistic-regression baseline
 # stdout: {"train_acc": 1.0, "test_acc": 1.0, ..., "confusion_matrix": [[a, b], [c, d]]}
+# binary runs also report logreg_precision / logreg_recall at the 0.5 cutoff —
+# the diagnostic behind the F1 number (which error type dominates)
 
 # train on your own data instead of the synthetic blobs:
 python -m pipeline.train --data path/to/data.csv
