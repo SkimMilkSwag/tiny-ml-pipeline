@@ -2434,3 +2434,71 @@ def test_cli_learning_curve_flag(tmp_path):
     report = json.loads(proc.stdout)
     assert "learning_curve" in report
     assert len(report["learning_curve"]) == 10
+
+
+# --- validation-curve: test score vs regularization C ----------------------------
+
+
+def test_validation_curve_has_eight_log_spaced_points():
+    """The grid sweeps 0.01..100 log-spaced — 8 points with constant ratios."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run(validation_curve=True)
+    vc = result["validation_curve"]
+    assert len(vc) == 8
+    Cs = [pt["C"] for pt in vc]
+    assert abs(Cs[0] - 0.01) < 1e-6
+    assert abs(Cs[-1] - 100.0) < 0.01
+    # log-spaced: consecutive ratios are constant (~3.73 = 10^(4/7))
+    ratios = [Cs[i + 1] / Cs[i] for i in range(len(Cs) - 1)]
+    spread = max(ratios) - min(ratios)
+    assert spread < 0.05
+
+
+def test_validation_curve_same_seed_reproduces():
+    """Two runs with the same seed produce identical curves."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    r1 = run(validation_curve=True, seed=42)
+    r2 = run(validation_curve=True, seed=42)
+    assert r1["validation_curve"] == r2["validation_curve"]
+
+
+def test_validation_curve_scores_in_unit_interval():
+    """Every point's test accuracy is a valid score in [0, 1]."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    for pt in run(validation_curve=True)["validation_curve"]:
+        assert set(pt.keys()) == {"C", "test_acc"}
+        assert 0.0 <= pt["test_acc"] <= 1.0
+
+
+def test_validation_curve_off_by_default():
+    """Without the flag, no validation_curve key appears."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run()
+    assert "validation_curve" not in result
+
+
+def test_cli_validation_curve_flag(tmp_path):
+    """End-to-end: --validation-curve puts the curve in the JSON report."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    proc = _run_cli(["--validation-curve"], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert "validation_curve" in report
+    assert len(report["validation_curve"]) == 8
