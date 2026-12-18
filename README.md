@@ -82,6 +82,12 @@ python -m pipeline.train --calibration-bins 5
 # boundary (the uncertain zone). The model's self-doubt measure: well-
 # separated problems drive it toward 0, overlapping ones push it up
 
+# prediction interval: --prediction-interval adds results['prediction_interval']
+# — the Wilson score interval (95% confidence) around the LR baseline's test
+# accuracy: {point, low, high}. The honest error bar on the headline number;
+# unlike a normal-approximation interval it stays sane at small samples and
+# proportions near 0 or 1
+
 # train on your own data instead of the synthetic blobs:
 python -m pipeline.train --data path/to/data.csv
 

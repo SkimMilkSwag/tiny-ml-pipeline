@@ -217,6 +217,33 @@ def calibration_bins(y_true, y_prob, n_bins=10):
     return out
 
 
+def wilson_interval(y_true, y_pred, z=1.96):
+    """Wilson score interval for an accuracy-style proportion.
+
+    ``y_true``/``y_pred`` are paired labels; the point estimate is their
+    agreement rate (accuracy). The Wilson interval is the honest error bar on
+    that number: it inverts the score test for a binomial proportion, so its
+    coverage stays near nominal even where the normal approximation fails —
+    small samples and proportions near 0 or 1. Returns ``(lo, hi)`` as floats;
+    empty input raises ValueError like the other metric helpers.
+
+    ``z`` is the normal-quantile for the confidence level (default 1.96 =
+    95%). Note the centre is NOT the point estimate — that shrinkage toward
+    0.5 is exactly what keeps the interval sane at the edges.
+    """
+    pairs = [(int(t), int(p)) for t, p in zip(y_true, y_pred)]
+    if not pairs:
+        raise ValueError("wilson_interval needs at least one sample")
+    n = len(pairs)
+    hits = sum(1 for t, p in pairs if t == p)
+    phat = hits / n
+    z2 = z * z
+    denom = 1.0 + z2 / n
+    centre = (phat + z2 / (2 * n)) / denom
+    half = z * np.sqrt(phat * (1 - phat) / n + z2 / (4 * n * n)) / denom
+    return float(centre - half), float(centre + half)
+
+
 def brier_score(y_true, y_prob):
     """Mean squared error between the positive-class probability and the label.
 
@@ -525,7 +552,8 @@ def _export_importances_csv(path, importances):
 def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target="label",
         export_importances=None, npz_export=None, calibration_bins_n=0,
         learning_curve=False, validation_curve=False, calibration_curve=False,
-        residuals=False, feature_correlation=False, outlier_fraction=False):
+        residuals=False, feature_correlation=False, outlier_fraction=False,
+        prediction_interval=False):
     """End-to-end: load data -> standardize -> train LR (grid-searched), RF, HGB.
 
     With ``data`` (a CSV path) the features and label come from that file;
@@ -592,6 +620,13 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
     per bin, the mean predicted probability vs the observed positive frequency.
     A perfectly calibrated model lands on the diagonal; where it doesn't is
     where the miscalibration lives. The plot-twin of ``calibration_bins_n``.
+
+    ``prediction_interval`` (default False) adds ``results["prediction_interval"]``:
+    the Wilson score interval around the LR baseline's test accuracy —
+    ``{"point": ..., "low": ..., "high": ...}`` at 95% confidence. The honest
+    error bar on the headline number: unlike a normal-approximation interval,
+    Wilson keeps near-nominal coverage on small samples and proportions near
+    0 or 1, so the reported range doesn't lie exactly where it matters most.
 
     ``seed`` controls every RNG in the run: the synthetic-data generator, the
     train/test split shuffle, and the stratified CV fold shuffles (default 7,
@@ -710,6 +745,19 @@ def run(data=None, metric="accuracy", n_folds=3, csv_export=None, seed=7, target
     lr_train, lr_test = _metric_scores(clf_lr, Xtr, ytr, Xte, yte)
     results["train_acc"] = round(accuracy(ytr, clf_lr.predict(Xtr)), 4)
     results["test_acc"] = round(accuracy(yte, clf_lr.predict(Xte)), 4)
+
+    # Prediction interval: the honest error bar on the headline accuracy.
+    # Wilson score interval at 95% confidence — near-nominal coverage even
+    # where the normal approximation fails (small n, p near 0 or 1), so the
+    # reported range doesn't lie exactly where it matters most.
+    if prediction_interval:
+        lo, hi = wilson_interval(yte, clf_lr.predict(Xte))
+        results["prediction_interval"] = {
+            "point": results["test_acc"],
+            "low": round(lo, 4),
+            "high": round(hi, 4),
+        }
+
     if metric != "accuracy":
         results[f"logreg_train_{metric}"] = lr_train
         results[f"logreg_test_{metric}"] = lr_test
@@ -1181,6 +1229,14 @@ if __name__ == "__main__":
     )
 
     parser.add_argument(
+        "--prediction-interval",
+        action="store_true",
+        help="add results['prediction_interval']: the Wilson score interval "
+        "(95%% confidence) around the LR baseline's test accuracy — {point, "
+        "low, high}. The honest error bar on the headline number (default off)",
+    )
+
+    parser.add_argument(
         "--threshold",
         type=float,
         default=0.5,
@@ -1265,6 +1321,7 @@ if __name__ == "__main__":
         residuals=args.residuals,
         feature_correlation=args.feature_correlation,
         outlier_fraction=args.outlier_fraction,
+        prediction_interval=args.prediction_interval,
     )
     if args.threshold != 0.5:
         # re-score the LR baseline at the requested cutoff (the rest of the

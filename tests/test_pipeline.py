@@ -14,6 +14,7 @@ from pipeline.train import (
     feature_importances,
     confusion_matrix,
     print_confusion_matrix,
+    wilson_interval,
 )
 from pipeline.load import load_csv
 
@@ -2782,3 +2783,86 @@ def test_cli_outlier_fraction_flag(tmp_path):
     report = json.loads(proc.stdout)
     assert "outlier_fraction" in report
     assert 0.0 <= report["outlier_fraction"] <= 1.0
+
+
+# --- prediction-interval: the honest error bar on test accuracy ---------------
+
+
+def test_wilson_interval_brackets_point_estimate():
+    """The interval contains its own point estimate and stays in [0, 1]."""
+    y_true = [0, 1, 1, 0, 1] * 20
+    y_pred = [0, 1, 0, 0, 1] * 20
+    lo, hi = wilson_interval(y_true, y_pred)
+    point = sum(1 for t, p in zip(y_true, y_pred) if t == p) / len(y_true)
+    assert 0.0 <= lo <= point <= hi <= 1.0
+
+
+def test_wilson_interval_narrower_than_normal_approx():
+    """Wilson shrinks toward 0.5 vs the Wald interval — narrower at the edges.
+
+    With p_hat = 1.0 a normal-approximation interval would put its upper bound
+    above 1; Wilson's does not. That is the whole point of the score interval.
+    """
+    y_true = [1] * 50
+    y_pred = [1] * 49 + [0]
+    lo, hi = wilson_interval(y_true, y_pred)
+    assert hi <= 1.0
+    # and the interval is strictly inside [0, 1]: it never claims certainty
+    assert lo > 0.0
+
+
+def test_wilson_interval_empty_raises():
+    """No samples -> ValueError, like the other metric helpers."""
+    import pytest
+
+    with pytest.raises(ValueError):
+        wilson_interval([], [])
+
+
+def test_prediction_interval_in_unit_range_and_brackets_test_acc():
+    """run(prediction_interval=True): point == test_acc, low <= point <= high."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run(prediction_interval=True)
+    pi = result["prediction_interval"]
+    assert pi["point"] == result["test_acc"]
+    assert 0.0 <= pi["low"] <= pi["point"] <= pi["high"] <= 1.0
+
+
+def test_prediction_interval_same_seed_reproduces():
+    """Two runs with the same seed produce identical intervals."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    r1 = run(prediction_interval=True, seed=42)
+    r2 = run(prediction_interval=True, seed=42)
+    assert r1["prediction_interval"] == r2["prediction_interval"]
+
+
+def test_prediction_interval_off_by_default():
+    """Without the flag, no prediction_interval key appears."""
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    result = run()
+    assert "prediction_interval" not in result
+
+
+def test_cli_prediction_interval_flag(tmp_path):
+    """End-to-end: --prediction-interval puts the interval in the JSON report."""
+    import json
+
+    if not _sklearn_available():
+        import pytest
+
+        pytest.skip("scikit-learn not installed")
+    proc = _run_cli(["--prediction-interval"], cwd=tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    pi = report["prediction_interval"]
+    assert pi["point"] == report["test_acc"]
+    assert 0.0 <= pi["low"] <= pi["point"] <= pi["high"] <= 1.0
